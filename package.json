@@ -1,0 +1,16 @@
+{
+  "name": "ecoloop",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "build:frontend": "cd frontend && ./node_modules/.bin/vite build",
+    "build": "cd frontend && ./node_modules/.bin/vite build",
+    "start": "node backend/src/server.js",
+    "dev": "([ -f frontend/dist/index.html ] || (cd frontend && ./node_modules/.bin/vite build)) && node backend/src/server.js",
+    "lint": "node --check backend/src/server.js && node --check backend/src/app.js && node --check backend/src/config/database.js && node --check backend/src/config/env.js && node --check backend/src/middleware/errorHandler.js"
+  }
+}
