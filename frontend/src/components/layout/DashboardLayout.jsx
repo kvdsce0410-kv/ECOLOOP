@@ -34,9 +34,9 @@ export default function DashboardLayout({ title, subtitle, navItems, onRefresh, 
         }`}
       >
         <div className="h-16 px-5 flex items-center justify-between border-b border-forest-800 shrink-0">
-          <Link to="/" onClick={() => setSidebarOpen(false)}>
+          <div className="shrink-0">
             <Logo light size="sm" />
-          </Link>
+          </div>
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
@@ -92,11 +92,11 @@ export default function DashboardLayout({ title, subtitle, navItems, onRefresh, 
           })}
         </nav>
 
-        <div className="p-3 border-t border-forest-900 space-y-1 shrink-0">
+        <div className="p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-forest-900 space-y-1 shrink-0">
           <Link
             to="/"
             onClick={() => setSidebarOpen(false)}
-            className="lg:hidden w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-medium text-emerald-200 hover:bg-forest-900 hover:text-white transition-colors"
+            className="lg:hidden w-full flex items-center gap-2.5 px-3.5 py-2.5 min-h-[44px] rounded-xl text-sm font-medium text-emerald-200 hover:bg-forest-900 hover:text-white transition-colors"
           >
             <ExternalLink className="h-4 w-4 shrink-0" />
             <span>{t('common.publicSite')}</span>
@@ -104,7 +104,7 @@ export default function DashboardLayout({ title, subtitle, navItems, onRefresh, 
           <button
             type="button"
             onClick={handleLogout}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-medium text-rose-200 hover:bg-rose-500/20 hover:text-white transition-colors"
+            className="w-full flex items-center gap-2.5 px-3.5 py-2.5 min-h-[44px] rounded-xl text-sm font-medium text-rose-200 hover:bg-rose-500/20 hover:text-white transition-colors"
           >
             <LogOut className="h-4 w-4 shrink-0" />
             <span>{t('common.signOut')}</span>
@@ -126,29 +126,33 @@ export default function DashboardLayout({ title, subtitle, navItems, onRefresh, 
         )}
 
         <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-emerald-100 px-3 sm:px-6 lg:px-8 min-h-16 py-2 flex items-center justify-between gap-2 sm:gap-4">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-emerald-50 shrink-0"
+              className="lg:hidden p-2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-slate-600 hover:bg-emerald-50 shrink-0"
               aria-label={t('common.openSidebar')}
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="min-w-0">
-              <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">{title}</h1>
-              {subtitle && <p className="text-xs text-slate-500 truncate">{subtitle}</p>}
+            <div className="min-w-0 flex-1">
+              <h1 className="text-sm sm:text-lg font-bold text-slate-900 truncate">{title}</h1>
+              {subtitle && (
+                <p className="hidden xs:block sm:block text-[11px] sm:text-xs text-slate-500 truncate">
+                  {subtitle}
+                </p>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             {onRefresh && (
               <button
                 type="button"
                 onClick={onRefresh}
                 title={t('common.refresh')}
                 aria-label={t('common.refresh')}
-                className="p-2 rounded-lg text-slate-600 hover:text-forest-800 hover:bg-emerald-50 transition-colors"
+                className="p-2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-slate-600 hover:text-forest-800 hover:bg-emerald-50 transition-colors"
               >
                 <RefreshCw className="h-4 w-4" />
               </button>

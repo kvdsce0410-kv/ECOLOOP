@@ -1,6 +1,6 @@
 {
   "name": "EcoLoop",
-  "description": "AI-assisted smart waste collection, doorstep pickup scheduling, weight-verified recycling receipts, and Eco-Points rewards platform.",
+  "description": "AI-assisted smart waste management, doorstep pickup scheduling, weight-verified collection receipts, and Eco-Points rewards platform.",
   "requestFramePermissions": [
     "camera",
     "geolocation"

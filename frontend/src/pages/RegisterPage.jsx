@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { CheckCircle2 } from 'lucide-react';
 import PublicNavbar from '../components/layout/PublicNavbar';
 import Card from '../components/ui/Card';
 import Button from '../components/ui/Button';
@@ -16,6 +17,9 @@ export default function RegisterPage() {
     email: '',
     phone: '',
     address: '',
+    lat: null,
+    lng: null,
+    placeId: null,
     role: 'citizen',
     password: '',
     confirmPassword: '',
@@ -27,6 +31,12 @@ export default function RegisterPage() {
   const navigate = useNavigate();
 
   const updateField = (key, val) => setForm((f) => ({ ...f, [key]: val }));
+
+  const hasCapturedCoords =
+    typeof form.lat === 'number' &&
+    Number.isFinite(form.lat) &&
+    typeof form.lng === 'number' &&
+    Number.isFinite(form.lng);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -43,14 +53,23 @@ export default function RegisterPage() {
 
     setSubmitting(true);
     try {
-      const user = await registerLive({
+      const payload = {
         name: form.name.trim(),
         email: form.email.trim(),
         phone: form.phone.trim(),
         address: form.address.trim(),
         role: form.role,
         password: form.password,
-      });
+      };
+      if (hasCapturedCoords) {
+        payload.lat = form.lat;
+        payload.lng = form.lng;
+      }
+      if (form.placeId) {
+        payload.placeId = form.placeId;
+      }
+
+      const user = await registerLive(payload);
       if (user.role === 'admin') navigate('/admin');
       else if (user.role === 'agent') navigate('/agent');
       else navigate('/citizen');
@@ -151,11 +170,41 @@ export default function RegisterPage() {
                 {t('auth.addressLabel')}
               </label>
               <AddressAutocompleteInput
+                id="register-address"
+                name="address"
                 required
                 value={form.address}
-                onChange={(val) => updateField('address', val)}
+                onChange={(val) =>
+                  setForm((f) => ({
+                    ...f,
+                    address: val,
+                    lat: null,
+                    lng: null,
+                    placeId: null,
+                  }))
+                }
+                onPlaceSelect={({ address, lat, lng, placeId }) =>
+                  setForm((f) => ({
+                    ...f,
+                    address,
+                    lat: Number.isFinite(lat) ? lat : null,
+                    lng: Number.isFinite(lng) ? lng : null,
+                    placeId: placeId || null,
+                  }))
+                }
                 placeholder={t('auth.addressPh')}
               />
+              {hasCapturedCoords && (
+                <p className="mt-1.5 flex items-center gap-1.5 text-[11px] font-medium text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {t('auth.coordsCaptured', {
+                      lat: form.lat.toFixed(4),
+                      lng: form.lng.toFixed(4),
+                    })}
+                  </span>
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

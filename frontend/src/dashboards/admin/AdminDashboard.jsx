@@ -6,6 +6,7 @@ import {
   Bell,
   Check,
   CheckCircle2,
+  Eye,
   Factory,
   LayoutDashboard,
   Leaf,
@@ -28,8 +29,9 @@ import Modal from '../../components/ui/Modal';
 import { DashboardSkeleton } from '../../components/ui/Skeleton';
 import AnalyticsChartsPanel from '../../features/analytics/AnalyticsChartsPanel';
 import PickupMapOverview from '../../features/tracking/PickupMapOverview';
+import PickupTimeline from '../../features/tracking/PickupTimeline';
 import NotificationsPanel from '../../features/notifications/NotificationsPanel';
-import api from '../../services/api';
+import api, { broadcastSync, subscribeSync } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { getDemoState, saveDemoState } from '../../services/demoStore';
@@ -57,6 +59,19 @@ export default function AdminDashboard() {
   const [categories, setCategories] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [notifications, setNotifications] = useState([]);
+  const [rewards, setRewards] = useState([]);
+  const [pendingRewardsCount, setPendingRewardsCount] = useState(0);
+
+  const [trackPickupId, setTrackPickupId] = useState(null);
+  const trackPickup = useMemo(
+    () => pickups.find((p) => p._id === trackPickupId) || null,
+    [pickups, trackPickupId]
+  );
+  const [verifyingPickupId, setVerifyingPickupId] = useState(null);
+  const [rewardActionId, setRewardActionId] = useState(null);
+  const [rejectRewardTarget, setRejectRewardTarget] = useState(null);
+  const [rejectRewardReason, setRejectRewardReason] = useState('');
+  const [rejectRewardSubmitting, setRejectRewardSubmitting] = useState(false);
 
   // Filters
   const [statusFilter, setStatusFilter] = useState('');
@@ -121,7 +136,9 @@ export default function AdminDashboard() {
   );
 
   const buildDemoAnalytics = (state) => {
-    const completed = state.pickups.filter((p) => ['Collected', 'Recycled'].includes(p.status));
+    const completed = state.pickups.filter((p) =>
+      ['Collected', 'Completed', 'Recycled'].includes(p.status)
+    );
     const catMap = {};
     const statusMap = {};
     state.pickups.forEach((p) => {
@@ -171,20 +188,23 @@ export default function AdminDashboard() {
       try {
         if (isDemo) {
           const state = getDemoState();
-          const completed = state.pickups.filter((p) => ['Collected', 'Recycled'].includes(p.status));
+          const completed = state.pickups.filter((p) =>
+            ['Collected', 'Completed', 'Recycled'].includes(p.status)
+          );
           const myNotifs = state.notifications.filter((n) => n.userId === user._id);
+          const earnTx = state.transactions.filter((tx) => tx.transactionType === 'earn');
           setOverview({
             registeredCitizens: state.users.filter((u) => u.role === 'citizen').length,
             registeredAgents: state.users.filter((u) => u.role === 'agent').length,
             totalPickups: state.pickups.length,
             pendingPickups: state.pickups.filter((p) =>
-              ['Requested', 'Accepted', 'Assigned'].includes(p.status)
+              ['Requested', 'Accepted', 'Assigned', 'On the Way'].includes(p.status)
             ).length,
             completedPickups: completed.length,
             totalRecycledWeight: completed.reduce((a, p) => a + Number(p.verifiedWeight || 0), 0),
             totalCo2Saved: completed.reduce((a, p) => a + Number(p.receipt?.co2Saved || 0), 0),
-            totalEcoPointsDistributed: state.transactions
-              .filter((tx) => tx.transactionType === 'earn')
+            totalEcoPointsDistributed: earnTx
+              .filter((tx) => tx.approvalStatus !== 'pending' && tx.approvalStatus !== 'rejected')
               .reduce((a, tx) => a + tx.points, 0),
           });
           setPickups(state.pickups);
@@ -194,6 +214,8 @@ export default function AdminDashboard() {
           setCategories(state.categories);
           setAnalytics(buildDemoAnalytics(state));
           setNotifications(myNotifs);
+          setRewards(earnTx);
+          setPendingRewardsCount(earnTx.filter((tx) => tx.approvalStatus === 'pending').length);
           return;
         }
 
@@ -206,6 +228,7 @@ export default function AdminDashboard() {
           catsRes,
           analyticsRes,
           notifRes,
+          rewardsRes,
         ] = await Promise.all([
           api.get('/admin/dashboard'),
           api.get('/pickups?limit=100'),
@@ -215,6 +238,7 @@ export default function AdminDashboard() {
           api.get('/admin/categories'),
           api.get('/admin/analytics'),
           api.get('/notifications'),
+          api.get('/admin/rewards?limit=100'),
         ]);
 
         setOverview(dashRes.data?.data?.overview || {});
@@ -225,6 +249,8 @@ export default function AdminDashboard() {
         setCategories(catsRes.data?.data?.categories || []);
         setAnalytics(analyticsRes.data?.data || null);
         setNotifications(notifRes.data?.data?.notifications || []);
+        setRewards(rewardsRes.data?.data?.transactions || []);
+        setPendingRewardsCount(rewardsRes.data?.data?.pendingCount || 0);
       } catch (err) {
         if (!silent) {
           setError(extractErrorMessage(err, t('admin.failedLoadAdmin')));
@@ -240,18 +266,21 @@ export default function AdminDashboard() {
     loadData();
   }, [loadData]);
 
-  // Background polling & focus refresh for Admin real-time sync with Citizen/Agent actions
+  // Background polling, focus refresh & BroadcastChannel sync with Citizen/Agent actions
   useEffect(() => {
     if (isDemo) return undefined;
+    const syncAll = () => void loadData({ silent: true });
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void loadData({ silent: true });
+        syncAll();
       }
-    }, 12000);
-    const onFocus = () => void loadData({ silent: true });
+    }, 5000);
+    const onFocus = () => syncAll();
+    const unsubscribe = subscribeSync(() => syncAll());
     window.addEventListener('focus', onFocus);
     return () => {
       clearInterval(timer);
+      unsubscribe();
       window.removeEventListener('focus', onFocus);
     };
   }, [isDemo, loadData]);
@@ -281,6 +310,7 @@ export default function AdminDashboard() {
       }
 
       await api.patch(`/pickups/${pickup._id}/status`, { status: 'Accepted' });
+      broadcastSync('pickup-accepted');
       setActionMessage(t('admin.acceptedLiveMsg', { code: pickup.requestCode }));
       await loadData({ silent: true });
     } catch (err) {
@@ -322,6 +352,7 @@ export default function AdminDashboard() {
         status: 'Rejected',
         remarks: rejectReason.trim(),
       });
+      broadcastSync('pickup-rejected');
       setActionMessage(t('admin.rejectedLiveMsg', { code: rejectTarget.requestCode }));
       setRejectTarget(null);
       setRejectReason('');
@@ -367,6 +398,7 @@ export default function AdminDashboard() {
         agentId: selectedAgentId,
         remarks: assignRemarks,
       });
+      broadcastSync('pickup-assigned');
       setActionMessage(t('admin.assignedLiveMsg', { code: assignTarget.requestCode }));
       setAssignTarget(null);
       await loadData({ silent: true });
@@ -422,11 +454,101 @@ export default function AdminDashboard() {
         rejectedWeight: Number(intakeForm.rejectedWeight || 0),
         notes: intakeForm.notes,
       });
+      broadcastSync('intake-confirmed');
       setActionMessage(t('admin.intakeLiveMsg', { code: intakeTarget.requestCode }));
       setIntakeTarget(null);
       await loadData({ silent: true });
     } catch (err) {
       setActionError(extractErrorMessage(err, t('admin.failedIntake')));
+    }
+  };
+
+  const handleVerifyCompletion = async (pickup) => {
+    setActionError('');
+    setActionMessage('');
+    setVerifyingPickupId(pickup._id);
+    try {
+      if (isDemo) {
+        const state = getDemoState();
+        const target = state.pickups.find((p) => p._id === pickup._id);
+        if (target) {
+          target.completionVerifiedByAdmin = true;
+          if (target.status === 'Collected') target.status = 'Completed';
+          saveDemoState(state);
+        }
+        setActionMessage(t('admin.completionVerifiedMsg', { code: pickup.requestCode }));
+        await loadData({ silent: true });
+        return;
+      }
+
+      await api.post(`/admin/pickups/${pickup._id}/verify-completion`, {});
+      broadcastSync('pickup-verified');
+      setActionMessage(t('admin.completionVerifiedMsg', { code: pickup.requestCode }));
+      await loadData({ silent: true });
+    } catch (err) {
+      setActionError(extractErrorMessage(err, t('admin.failedVerifyCompletion')));
+    } finally {
+      setVerifyingPickupId(null);
+    }
+  };
+
+  const handleApproveReward = async (tx) => {
+    setActionError('');
+    setActionMessage('');
+    setRewardActionId(tx._id);
+    try {
+      if (isDemo) {
+        const state = getDemoState();
+        const target = state.transactions.find((item) => item._id === tx._id);
+        if (target) target.approvalStatus = 'approved';
+        saveDemoState(state);
+        setActionMessage(t('admin.rewardApprovedMsg', { points: tx.points }));
+        await loadData({ silent: true });
+        return;
+      }
+
+      await api.patch(`/admin/rewards/${tx._id}/approve`);
+      broadcastSync('reward-approved');
+      setActionMessage(t('admin.rewardApprovedMsg', { points: tx.points }));
+      await loadData({ silent: true });
+    } catch (err) {
+      setActionError(extractErrorMessage(err, t('admin.failedRewardAction')));
+    } finally {
+      setRewardActionId(null);
+    }
+  };
+
+  const handleRejectRewardSubmit = async (e) => {
+    e.preventDefault();
+    if (!rejectRewardTarget) return;
+    setActionError('');
+    setActionMessage('');
+    setRejectRewardSubmitting(true);
+    try {
+      if (isDemo) {
+        const state = getDemoState();
+        const target = state.transactions.find((item) => item._id === rejectRewardTarget._id);
+        if (target) target.approvalStatus = 'rejected';
+        saveDemoState(state);
+        setActionMessage(t('admin.rewardRejectedMsg'));
+        setRejectRewardTarget(null);
+        setRejectRewardReason('');
+        await loadData({ silent: true });
+        return;
+      }
+
+      await api.patch(`/admin/rewards/${rejectRewardTarget._id}/reject`, {
+        reason: rejectRewardReason.trim(),
+      });
+      broadcastSync('reward-rejected');
+      setActionMessage(t('admin.rewardRejectedMsg'));
+      setRejectRewardTarget(null);
+      setRejectRewardReason('');
+      await loadData({ silent: true });
+    } catch (err) {
+      setActionError(extractErrorMessage(err, t('admin.failedRewardAction')));
+    } finally {
+      setRejectRewardSubmitting(false);
     }
   };
 
@@ -547,11 +669,14 @@ export default function AdminDashboard() {
     return (
       u.name?.toLowerCase().includes(q) ||
       u.email?.toLowerCase().includes(q) ||
-      u.role?.toLowerCase().includes(q)
+      u.role?.toLowerCase().includes(q) ||
+      translateRole(u.role).toLowerCase().includes(q)
     );
   });
 
-  const collectedAwaitingIntake = pickups.filter((p) => p.status === 'Collected');
+  const collectedAwaitingIntake = pickups.filter((p) =>
+    ['Collected', 'Completed'].includes(p.status)
+  );
   const filterCategoriesList = categories.length > 0 ? categories : WASTE_CATEGORIES;
 
   return (
@@ -617,7 +742,13 @@ export default function AdminDashboard() {
                   <StatCard
                     title={t('admin.kpiPointsDistributed')}
                     value={formatNumber(overview.totalEcoPointsDistributed)}
-                    subtitle={t('admin.kpiVerifiedOnly')}
+                    subtitle={
+                      pendingRewardsCount > 0
+                        ? t('admin.kpiPendingRewardsNote', {
+                            count: formatNumber(pendingRewardsCount),
+                          })
+                        : t('admin.kpiVerifiedOnly')
+                    }
                     icon={Award}
                     accent="sky"
                   />
@@ -677,96 +808,242 @@ export default function AdminDashboard() {
                 {filteredPickups.length === 0 ? (
                   <EmptyState icon={Truck} title={t('admin.noMatchingPickups')} />
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[780px] text-sm text-left">
-                      <thead>
-                        <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                          <th className="py-2.5 pr-3">{t('admin.codeCol')}</th>
-                          <th className="py-2.5 pr-3">{t('agent.citizenCol')}</th>
-                          <th className="py-2.5 pr-3">{t('common.category')}</th>
-                          <th className="py-2.5 pr-3">{t('common.weight')}</th>
-                          <th className="py-2.5 pr-3">{t('admin.scheduleCol')}</th>
-                          <th className="py-2.5 pr-3">{t('admin.agentCol')}</th>
-                          <th className="py-2.5 pr-3">{t('common.status')}</th>
-                          <th className="py-2.5 text-right">{t('common.action')}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {filteredPickups.map((p) => (
-                          <tr key={p._id}>
-                            <td className="py-3 pr-3 font-bold text-slate-900">{p.requestCode}</td>
-                            <td className="py-3 pr-3 text-xs">
-                              <p className="font-semibold text-slate-800">{p.citizenId?.name}</p>
-                              <p className="text-slate-500 truncate max-w-[180px]">{p.address}</p>
-                            </td>
-                            <td className="py-3 pr-3">
-                              {translateCategory(p.verifiedCategory || p.wasteCategory)}
-                            </td>
-                            <td className="py-3 pr-3 text-xs whitespace-nowrap">
-                              {p.verifiedWeight
-                                ? `${p.verifiedWeight} ${t('common.kg')} (${t('citizen.verifiedLabel')})`
-                                : `${p.estimatedWeight} ${t('common.kg')} (${t('citizen.estLabel')})`}
-                            </td>
-                            <td className="py-3 pr-3 text-xs whitespace-nowrap">
-                              {formatDate(p.pickupDate)} <br />
-                              <span className="text-slate-500">{p.timeSlot}</span>
-                            </td>
-                            <td className="py-3 pr-3 text-xs">
-                              {p.assignedAgentId?.name || t('admin.unassigned')}
-                            </td>
-                            <td className="py-3 pr-3">
+                  <>
+                    <div className="lg:hidden space-y-3">
+                      {filteredPickups.map((p) => (
+                        <div
+                          key={p._id}
+                          className="p-4 rounded-2xl border border-emerald-100 bg-mint-50/40 space-y-3 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-bold text-slate-900">{p.requestCode}</span>
                               <StatusBadge status={p.status} />
-                            </td>
-                            <td className="py-3 text-right">
-                              <div className="inline-flex flex-wrap justify-end gap-1.5">
-                                {p.status === 'Requested' && (
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setTrackPickupId(p._id)}
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              {t('admin.trackBtn')}
+                            </Button>
+                          </div>
+                          <div>
+                            <p className="font-semibold text-slate-800">{p.citizenId?.name}</p>
+                            <p className="text-slate-500">{p.address}</p>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <span className="text-slate-400 block">{t('common.category')}</span>
+                              <strong className="text-slate-800">
+                                {translateCategory(p.verifiedCategory || p.wasteCategory)}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">{t('common.weight')}</span>
+                              <strong className="text-slate-800">
+                                {p.verifiedWeight
+                                  ? `${p.verifiedWeight} ${t('common.kg')} (${t('citizen.verifiedLabel')})`
+                                  : `${p.estimatedWeight} ${t('common.kg')} (${t('citizen.estLabel')})`}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">{t('admin.scheduleCol')}</span>
+                              <strong className="text-slate-800">
+                                {formatDate(p.pickupDate)} ({p.timeSlot})
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">{t('admin.agentCol')}</span>
+                              <strong className="text-slate-800">
+                                {p.assignedAgentId?.name || t('admin.unassigned')}
+                              </strong>
+                            </div>
+                          </div>
+                          {(['Requested', 'Accepted', 'Assigned', 'On the Way'].includes(p.status) ||
+                            (['Collected', 'Completed'].includes(p.status) &&
+                              !p.completionVerifiedByAdmin)) && (
+                            <div className="flex flex-wrap gap-2 pt-2 border-t border-emerald-100">
+                              {p.status === 'Requested' && (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => handleAcceptPickup(p)}
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                  {t('admin.acceptRequest')}
+                                </Button>
+                              )}
+                              {['Requested', 'Accepted', 'Assigned'].includes(p.status) && (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    setAssignTarget(p);
+                                    setSelectedAgentId(
+                                      p.assignedAgentId?._id || agents[0]?._id || ''
+                                    );
+                                    setAssignRemarks('');
+                                  }}
+                                >
+                                  {p.status === 'Assigned'
+                                    ? t('admin.reassign')
+                                    : t('admin.assignAgent')}
+                                </Button>
+                              )}
+                              {['Collected', 'Completed'].includes(p.status) &&
+                                !p.completionVerifiedByAdmin && (
                                   <Button
                                     size="sm"
-                                    variant="secondary"
-                                    onClick={() => handleAcceptPickup(p)}
+                                    loading={verifyingPickupId === p._id}
+                                    onClick={() => handleVerifyCompletion(p)}
                                   >
-                                    <Check className="h-3.5 w-3.5" />
-                                    {t('admin.acceptRequest')}
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                    {t('admin.verifyCompletionBtn')}
                                   </Button>
                                 )}
-                                {['Requested', 'Accepted', 'Assigned'].includes(p.status) && (
-                                  <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    onClick={() => {
-                                      setAssignTarget(p);
-                                      setSelectedAgentId(
-                                        p.assignedAgentId?._id || agents[0]?._id || ''
-                                      );
-                                      setAssignRemarks('');
-                                    }}
-                                  >
-                                    {p.status === 'Assigned'
-                                      ? t('admin.reassign')
-                                      : t('admin.assignAgent')}
-                                  </Button>
-                                )}
-                                {['Requested', 'Accepted', 'Assigned'].includes(p.status) && (
-                                  <Button
-                                    size="sm"
-                                    variant="danger"
-                                    onClick={() => {
-                                      setActionError('');
-                                      setRejectTarget(p);
-                                      setRejectReason('');
-                                    }}
-                                  >
-                                    <XCircle className="h-3.5 w-3.5" />
-                                    {t('admin.rejectRequest')}
-                                  </Button>
-                                )}
-                              </div>
-                            </td>
+                              {['Requested', 'Accepted', 'Assigned', 'On the Way'].includes(
+                                p.status
+                              ) && (
+                                <Button
+                                  size="sm"
+                                  variant="danger"
+                                  onClick={() => {
+                                    setActionError('');
+                                    setRejectTarget(p);
+                                    setRejectReason('');
+                                  }}
+                                >
+                                  <XCircle className="h-3.5 w-3.5" />
+                                  {t('admin.rejectRequest')}
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="hidden lg:block overflow-x-auto">
+                      <table className="w-full min-w-[780px] text-sm text-left">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                            <th className="py-2.5 pr-3">{t('admin.codeCol')}</th>
+                            <th className="py-2.5 pr-3">{t('agent.citizenCol')}</th>
+                            <th className="py-2.5 pr-3">{t('common.category')}</th>
+                            <th className="py-2.5 pr-3">{t('common.weight')}</th>
+                            <th className="py-2.5 pr-3">{t('admin.scheduleCol')}</th>
+                            <th className="py-2.5 pr-3">{t('admin.agentCol')}</th>
+                            <th className="py-2.5 pr-3">{t('common.status')}</th>
+                            <th className="py-2.5 text-right">{t('common.action')}</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {filteredPickups.map((p) => (
+                            <tr key={p._id}>
+                              <td className="py-3 pr-3 font-bold text-slate-900">{p.requestCode}</td>
+                              <td className="py-3 pr-3 text-xs">
+                                <p className="font-semibold text-slate-800">{p.citizenId?.name}</p>
+                                <p className="text-slate-500 truncate max-w-[180px]">{p.address}</p>
+                              </td>
+                              <td className="py-3 pr-3">
+                                {translateCategory(p.verifiedCategory || p.wasteCategory)}
+                              </td>
+                              <td className="py-3 pr-3 text-xs whitespace-nowrap">
+                                {p.verifiedWeight
+                                  ? `${p.verifiedWeight} ${t('common.kg')} (${t('citizen.verifiedLabel')})`
+                                  : `${p.estimatedWeight} ${t('common.kg')} (${t('citizen.estLabel')})`}
+                              </td>
+                              <td className="py-3 pr-3 text-xs whitespace-nowrap">
+                                {formatDate(p.pickupDate)} <br />
+                                <span className="text-slate-500">{p.timeSlot}</span>
+                              </td>
+                              <td className="py-3 pr-3 text-xs">
+                                {p.assignedAgentId?.name || t('admin.unassigned')}
+                              </td>
+                              <td className="py-3 pr-3">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <StatusBadge status={p.status} />
+                                  {p.completionVerifiedByAdmin && (
+                                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                                      {t('admin.adminVerifiedLabel')}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 text-right">
+                                <div className="inline-flex flex-wrap justify-end gap-1.5">
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => setTrackPickupId(p._id)}
+                                  >
+                                    <Eye className="h-3.5 w-3.5" />
+                                    {t('admin.trackBtn')}
+                                  </Button>
+                                  {p.status === 'Requested' && (
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      onClick={() => handleAcceptPickup(p)}
+                                    >
+                                      <Check className="h-3.5 w-3.5" />
+                                      {t('admin.acceptRequest')}
+                                    </Button>
+                                  )}
+                                  {['Requested', 'Accepted', 'Assigned'].includes(p.status) && (
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      onClick={() => {
+                                        setAssignTarget(p);
+                                        setSelectedAgentId(
+                                          p.assignedAgentId?._id || agents[0]?._id || ''
+                                        );
+                                        setAssignRemarks('');
+                                      }}
+                                    >
+                                      {p.status === 'Assigned'
+                                        ? t('admin.reassign')
+                                        : t('admin.assignAgent')}
+                                    </Button>
+                                  )}
+                                  {['Collected', 'Completed'].includes(p.status) &&
+                                    !p.completionVerifiedByAdmin && (
+                                      <Button
+                                        size="sm"
+                                        loading={verifyingPickupId === p._id}
+                                        onClick={() => handleVerifyCompletion(p)}
+                                      >
+                                        <CheckCircle2 className="h-3.5 w-3.5" />
+                                        {t('admin.verifyCompletionBtn')}
+                                      </Button>
+                                    )}
+                                  {['Requested', 'Accepted', 'Assigned', 'On the Way'].includes(
+                                    p.status
+                                  ) && (
+                                    <Button
+                                      size="sm"
+                                      variant="danger"
+                                      onClick={() => {
+                                        setActionError('');
+                                        setRejectTarget(p);
+                                        setRejectReason('');
+                                      }}
+                                    >
+                                      <XCircle className="h-3.5 w-3.5" />
+                                      {t('admin.rejectRequest')}
+                                    </Button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 )}
               </Card>
             }
@@ -798,7 +1075,21 @@ export default function AdminDashboard() {
                           className="p-4 rounded-xl border border-emerald-200 bg-mint-50/50 flex flex-wrap items-center justify-between gap-4"
                         >
                           <div className="text-xs space-y-0.5">
-                            <p className="text-sm font-bold text-slate-900">{p.requestCode}</p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-sm font-bold text-slate-900">{p.requestCode}</p>
+                              <StatusBadge status={p.status} />
+                              <span
+                                className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                                  p.completionVerifiedByAdmin
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {p.completionVerifiedByAdmin
+                                  ? t('admin.adminVerifiedLabel')
+                                  : t('admin.awaitingAdminVerifyLabel')}
+                              </span>
+                            </div>
                             <p className="text-slate-700">
                               {t('common.category')}:{' '}
                               <strong>
@@ -813,26 +1104,128 @@ export default function AdminDashboard() {
                               })}
                             </p>
                           </div>
-                          <Button
-                            size="sm"
-                            onClick={() => {
-                              setIntakeTarget(p);
-                              setIntakeForm({
-                                facilityName: t('admin.facilityDefault'),
-                                batchNumber: `BATCH-${new Date().getFullYear()}-${Math.floor(
-                                  100 + Math.random() * 900
-                                )}`,
-                                acceptedWeight: String(p.verifiedWeight || 0),
-                                rejectedWeight: '0',
-                                notes: '',
-                              });
-                            }}
-                          >
-                            <Factory className="h-4 w-4" />
-                            {t('admin.confirmFacilityIntake')}
-                          </Button>
+                          <div className="flex flex-wrap gap-2">
+                            {!p.completionVerifiedByAdmin && (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={verifyingPickupId === p._id}
+                                onClick={() => handleVerifyCompletion(p)}
+                              >
+                                <CheckCircle2 className="h-4 w-4" />
+                                {t('admin.verifyCompletionBtn')}
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                setIntakeTarget(p);
+                                setIntakeForm({
+                                  facilityName: t('admin.facilityDefault'),
+                                  batchNumber: `BATCH-${new Date().getFullYear()}-${Math.floor(
+                                    100 + Math.random() * 900
+                                  )}`,
+                                  acceptedWeight: String(p.verifiedWeight || 0),
+                                  rejectedWeight: '0',
+                                  notes: '',
+                                });
+                              }}
+                            >
+                              <Factory className="h-4 w-4" />
+                              {t('admin.confirmFacilityIntake')}
+                            </Button>
+                          </div>
                         </div>
                       ))}
+                    </div>
+                  )}
+                </Card>
+
+                {/* Eco-Points Approvals Ledger */}
+                <Card className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-base font-bold text-slate-900">
+                        {t('admin.pendingRewardsTitle')}
+                      </h3>
+                      <p className="text-xs text-slate-500">{t('admin.pendingRewardsSub')}</p>
+                    </div>
+                    {pendingRewardsCount > 0 && (
+                      <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">
+                        {t('admin.kpiPendingRewardsNote', {
+                          count: formatNumber(pendingRewardsCount),
+                        })}
+                      </span>
+                    )}
+                  </div>
+
+                  {rewards.length === 0 ? (
+                    <EmptyState icon={Award} title={t('admin.noRewardsTitle')} />
+                  ) : (
+                    <div className="space-y-3">
+                      {rewards.map((tx) => {
+                        const approval = tx.approvalStatus || 'approved';
+                        return (
+                          <div
+                            key={tx._id}
+                            className="p-4 rounded-xl border border-emerald-100 bg-mint-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                          >
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <strong className="text-sm text-slate-900">
+                                  {tx.citizenId?.name || t('citizen.defaultCitizenName')}
+                                </strong>
+                                <span
+                                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                                    approval === 'pending'
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : approval === 'rejected'
+                                      ? 'bg-rose-100 text-rose-700'
+                                      : 'bg-emerald-100 text-emerald-800'
+                                  }`}
+                                >
+                                  {approval === 'pending'
+                                    ? t('wallet.approvalPending')
+                                    : approval === 'rejected'
+                                    ? t('wallet.approvalRejected')
+                                    : t('wallet.approvalApproved')}
+                                </span>
+                              </div>
+                              <p className="text-slate-700">
+                                {tx.pickupId?.requestCode ? `${tx.pickupId.requestCode} • ` : ''}
+                                {tx.description}
+                              </p>
+                              <p className="text-emerald-700 font-bold">
+                                +{formatNumber(tx.points)} {t('common.pts')}
+                              </p>
+                            </div>
+
+                            {approval === 'pending' && (
+                              <div className="flex flex-wrap gap-2 shrink-0">
+                                <Button
+                                  size="sm"
+                                  loading={rewardActionId === tx._id}
+                                  onClick={() => handleApproveReward(tx)}
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                  {t('admin.approvePointsBtn')}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="danger"
+                                  onClick={() => {
+                                    setRejectRewardTarget(tx);
+                                    setRejectRewardReason('');
+                                  }}
+                                >
+                                  <XCircle className="h-3.5 w-3.5" />
+                                  {t('admin.rejectPointsBtn')}
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </Card>
@@ -844,38 +1237,77 @@ export default function AdminDashboard() {
                   {intakes.length === 0 ? (
                     <EmptyState icon={Factory} title={t('admin.noIntakesTitle')} />
                   ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full min-w-[600px] text-sm text-left">
-                        <thead>
-                          <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                            <th className="py-2 pr-4">{t('admin.intakeCode')}</th>
-                            <th className="py-2 pr-4">{t('admin.facility')}</th>
-                            <th className="py-2 pr-4">{t('admin.batch')}</th>
-                            <th className="py-2 pr-4">{t('citizen.materialCol')}</th>
-                            <th className="py-2 pr-4">{t('admin.accepted')}</th>
-                            <th className="py-2">{t('admin.confirmed')}</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {intakes.map((i) => (
-                            <tr key={i._id}>
-                              <td className="py-2.5 pr-4 font-mono text-xs font-bold">
+                    <>
+                      <div className="md:hidden space-y-3">
+                        {intakes.map((i) => (
+                          <div
+                            key={i._id}
+                            className="p-3.5 rounded-xl border border-emerald-100 bg-mint-50/40 space-y-2 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono font-bold text-slate-900">
                                 {i.intakeCode}
-                              </td>
-                              <td className="py-2.5 pr-4">{i.facilityName}</td>
-                              <td className="py-2.5 pr-4 text-xs">{i.batchNumber}</td>
-                              <td className="py-2.5 pr-4">
-                                {translateCategory(i.acceptedCategory)}
-                              </td>
-                              <td className="py-2.5 pr-4">{formatWeight(i.acceptedWeight)}</td>
-                              <td className="py-2.5 text-xs text-slate-500">
-                                {formatDate(i.confirmedAt)}
-                              </td>
+                              </span>
+                              <span className="text-slate-500">{formatDate(i.confirmedAt)}</span>
+                            </div>
+                            <p className="font-semibold text-slate-800">{i.facilityName}</p>
+                            <div className="grid grid-cols-3 gap-2">
+                              <div>
+                                <span className="text-slate-400 block">{t('admin.batch')}</span>
+                                <strong className="text-slate-800">{i.batchNumber}</strong>
+                              </div>
+                              <div>
+                                <span className="text-slate-400 block">
+                                  {t('citizen.materialCol')}
+                                </span>
+                                <strong className="text-slate-800">
+                                  {translateCategory(i.acceptedCategory)}
+                                </strong>
+                              </div>
+                              <div>
+                                <span className="text-slate-400 block">{t('admin.accepted')}</span>
+                                <strong className="text-slate-800">
+                                  {formatWeight(i.acceptedWeight)}
+                                </strong>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="hidden md:block overflow-x-auto">
+                        <table className="w-full min-w-[600px] text-sm text-left">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                              <th className="py-2 pr-4">{t('admin.intakeCode')}</th>
+                              <th className="py-2 pr-4">{t('admin.facility')}</th>
+                              <th className="py-2 pr-4">{t('admin.batch')}</th>
+                              <th className="py-2 pr-4">{t('citizen.materialCol')}</th>
+                              <th className="py-2 pr-4">{t('admin.accepted')}</th>
+                              <th className="py-2">{t('admin.confirmed')}</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {intakes.map((i) => (
+                              <tr key={i._id}>
+                                <td className="py-2.5 pr-4 font-mono text-xs font-bold">
+                                  {i.intakeCode}
+                                </td>
+                                <td className="py-2.5 pr-4">{i.facilityName}</td>
+                                <td className="py-2.5 pr-4 text-xs">{i.batchNumber}</td>
+                                <td className="py-2.5 pr-4">
+                                  {translateCategory(i.acceptedCategory)}
+                                </td>
+                                <td className="py-2.5 pr-4">{formatWeight(i.acceptedWeight)}</td>
+                                <td className="py-2.5 text-xs text-slate-500">
+                                  {formatDate(i.confirmedAt)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
                   )}
                 </Card>
               </div>
@@ -947,7 +1379,46 @@ export default function AdminDashboard() {
                   />
                 </div>
 
-                <div className="overflow-x-auto">
+                <div className="md:hidden space-y-3">
+                  {filteredUsers.map((u) => (
+                    <div
+                      key={u._id}
+                      className="p-3.5 rounded-xl border border-emerald-100 bg-mint-50/40 space-y-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-sm text-slate-900 truncate">{u.name}</span>
+                        <span
+                          className={`text-xs font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                            u.accountStatus === 'active'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-rose-50 text-rose-700'
+                          }`}
+                        >
+                          {u.accountStatus === 'active'
+                            ? t('common.active')
+                            : t('common.inactive')}
+                        </span>
+                      </div>
+                      <p className="text-slate-600 truncate">{u.email}</p>
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="font-semibold text-forest-800">{translateRole(u.role)}</span>
+                        {u.role !== 'admin' && (
+                          <Button
+                            size="sm"
+                            variant={u.accountStatus === 'active' ? 'danger' : 'secondary'}
+                            onClick={() => handleToggleUserStatus(u)}
+                          >
+                            {u.accountStatus === 'active'
+                              ? t('admin.deactivate')
+                              : t('admin.activate')}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full min-w-[600px] text-sm text-left">
                     <thead>
                       <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
@@ -1263,6 +1734,75 @@ export default function AdminDashboard() {
             {t('admin.createAgentBtn')}
           </Button>
         </form>
+      </Modal>
+
+      {/* Pickup Lifecycle & Tracking Modal */}
+      <Modal
+        open={Boolean(trackPickup)}
+        onClose={() => setTrackPickupId(null)}
+        title={t('admin.trackingModalTitle', { code: trackPickup?.requestCode || '' })}
+        maxWidth="max-w-2xl"
+      >
+        {trackPickup && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-mint-50 border border-emerald-100 text-xs">
+              <div>
+                <span className="text-slate-400 block">{t('agent.citizenCol')}</span>
+                <strong className="text-slate-900">{trackPickup.citizenId?.name}</strong>
+                {trackPickup.citizenId?.phone && (
+                  <span className="block text-slate-600">{trackPickup.citizenId.phone}</span>
+                )}
+              </div>
+              <div>
+                <span className="text-slate-400 block">{t('admin.agentCol')}</span>
+                <strong className="text-slate-900">
+                  {trackPickup.assignedAgentId?.name || t('admin.unassigned')}
+                </strong>
+                {trackPickup.assignedAgentId?.phone && (
+                  <span className="block text-slate-600">{trackPickup.assignedAgentId.phone}</span>
+                )}
+              </div>
+            </div>
+            <PickupTimeline
+              status={trackPickup.status}
+              trackingHistory={trackPickup.trackingHistory}
+              rejectionReason={trackPickup.rejectionReason}
+            />
+          </div>
+        )}
+      </Modal>
+
+      {/* Reject Eco-Points Transaction Modal */}
+      <Modal
+        open={Boolean(rejectRewardTarget)}
+        onClose={() => setRejectRewardTarget(null)}
+        title={t('admin.rejectRewardModalTitle')}
+      >
+        {rejectRewardTarget && (
+          <form onSubmit={handleRejectRewardSubmit} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t('admin.rejectRewardReasonLabel')}
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={rejectRewardReason}
+                onChange={(e) => setRejectRewardReason(e.target.value)}
+                placeholder={t('admin.rejectRewardReasonPh')}
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+            <Button
+              type="submit"
+              variant="danger"
+              loading={rejectRewardSubmitting}
+              className="w-full"
+            >
+              {t('admin.rejectPointsBtn')}
+            </Button>
+          </form>
+        )}
       </Modal>
     </DashboardLayout>
   );

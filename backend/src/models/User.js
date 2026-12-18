@@ -42,6 +42,24 @@ const userSchema = new mongoose.Schema(
       trim: true,
       maxlength: 300,
     },
+    lat: {
+      type: Number,
+      min: -90,
+      max: 90,
+      default: null,
+    },
+    lng: {
+      type: Number,
+      min: -180,
+      max: 180,
+      default: null,
+    },
+    placeId: {
+      type: String,
+      trim: true,
+      maxlength: 200,
+      default: null,
+    },
     accountStatus: {
       type: String,
       enum: ['active', 'inactive'],

@@ -169,7 +169,7 @@ const CATEGORY_TAXONOMY = [
       { match: 'cowboy boot', desc: 'Discarded footwear' },
       { match: 'loafer', desc: 'Discarded footwear' },
       { match: 'sock', desc: 'Textile or fabric waste' },
-      { match: 'diaper', desc: 'Non-recyclable sanitary waste' },
+      { match: 'diaper', desc: 'Special-disposal sanitary waste' },
       { match: 'pillow', desc: 'Soft textile item' },
       { match: 'sleeping bag', desc: 'Bulky textile waste' },
       { match: 'blue jean', desc: 'Textile garment waste' },

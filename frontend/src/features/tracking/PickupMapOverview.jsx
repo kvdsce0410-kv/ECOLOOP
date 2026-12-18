@@ -70,7 +70,15 @@ export default function PickupMapOverview({ pickups = [], height = 'h-72 sm:h-80
   const [selectedMarker, setSelectedMarker] = useState(null);
 
   const validPickups = pickups.filter(
-    (p) => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng))
+    (p) =>
+      p.lat !== null &&
+      p.lat !== undefined &&
+      p.lat !== '' &&
+      p.lng !== null &&
+      p.lng !== undefined &&
+      p.lng !== '' &&
+      Number.isFinite(Number(p.lat)) &&
+      Number.isFinite(Number(p.lng))
   );
 
   const handleMarkerSelect = useCallback((pickup, marker) => {
@@ -154,6 +162,14 @@ export default function PickupMapOverview({ pickups = [], height = 'h-72 sm:h-80
               <p className="text-slate-500">
                 {formatDate(selectedPickup.pickupDate)} • {selectedPickup.timeSlot}
               </p>
+              <a
+                href={`https://www.google.com/maps/dir/?api=1&destination=${selectedPickup.lat},${selectedPickup.lng}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-block pt-0.5 font-semibold text-emerald-700 underline"
+              >
+                {t('agent.openInMaps')}
+              </a>
             </div>
           </InfoWindow>
         )}

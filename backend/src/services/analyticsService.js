@@ -19,7 +19,7 @@ async function getAdminAnalytics() {
     PickupRequest.aggregate([
       {
         $match: {
-          status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.RECYCLED] },
+          status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.COMPLETED, PICKUP_STATUS.RECYCLED] },
         },
       },
       {
@@ -43,7 +43,7 @@ async function getAdminAnalytics() {
     PickupRequest.aggregate([
       {
         $match: {
-          status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.RECYCLED] },
+          status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.COMPLETED, PICKUP_STATUS.RECYCLED] },
           'receipt.issuedAt': { $gte: sevenDaysAgo },
         },
       },
@@ -62,7 +62,7 @@ async function getAdminAnalytics() {
     PickupRequest.aggregate([
       {
         $match: {
-          status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.RECYCLED] },
+          status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.COMPLETED, PICKUP_STATUS.RECYCLED] },
           'receipt.issuedAt': { $gte: sixMonthsAgo },
         },
       },

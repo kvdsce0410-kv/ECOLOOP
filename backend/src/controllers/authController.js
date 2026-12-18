@@ -17,12 +17,22 @@ function signToken(user) {
 
 async function register(req, res, next) {
   try {
-    const { name, email, phone, address, password, role = 'citizen' } = req.body;
+    const { name, email, phone, address, lat, lng, placeId, password, role = 'citizen' } = req.body;
 
     const existing = await User.findOne({ email: email.toLowerCase() });
     if (existing) {
       return next(new AppError('An account with this email already exists', 409));
     }
+
+    const hasValidCoords =
+      lat !== null &&
+      lat !== undefined &&
+      lat !== '' &&
+      lng !== null &&
+      lng !== undefined &&
+      lng !== '' &&
+      Number.isFinite(Number(lat)) &&
+      Number.isFinite(Number(lng));
 
     const passwordHash = await bcrypt.hash(password, 12);
     const user = await User.create({
@@ -30,6 +40,9 @@ async function register(req, res, next) {
       email: email.toLowerCase(),
       phone,
       address,
+      lat: hasValidCoords ? Number(lat) : null,
+      lng: hasValidCoords ? Number(lng) : null,
+      placeId: typeof placeId === 'string' && placeId.trim() ? placeId.trim() : null,
       passwordHash,
       role,
     });

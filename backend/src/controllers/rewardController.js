@@ -8,10 +8,14 @@ const { sendSuccess } = require('../utils/apiResponse');
 async function getWallet(req, res, next) {
   try {
     const citizenId = req.user._id;
-    const [redemptionsAgg, categories] = await Promise.all([
+    const [redemptionsAgg, pendingAgg, categories] = await Promise.all([
       RewardTransaction.aggregate([
         { $match: { citizenId, transactionType: 'redeem' } },
         { $group: { _id: null, totalRedeemed: { $sum: { $abs: '$points' } } } },
+      ]),
+      RewardTransaction.aggregate([
+        { $match: { citizenId, transactionType: 'earn', approvalStatus: 'pending' } },
+        { $group: { _id: null, pendingPoints: { $sum: '$points' } } },
       ]),
       WasteCategory.find({ active: true }).sort({ pointsPerKg: -1 }),
     ]);
@@ -21,6 +25,7 @@ async function getWallet(req, res, next) {
       data: {
         wallet: {
           ecoPointsBalance: req.user.ecoPointsBalance,
+          pendingPoints: pendingAgg[0]?.pendingPoints || 0,
           totalPointsEarned: req.user.totalPointsEarned,
           totalPointsRedeemed: redemptionsAgg[0]?.totalRedeemed || 0,
           totalWeightRecycled: Number((req.user.totalWeightRecycled || 0).toFixed(2)),
@@ -47,6 +52,7 @@ async function getTransactions(req, res, next) {
       RewardTransaction.find(filter)
         .populate('voucherId', 'title partner discountLabel')
         .populate('pickupId', 'requestCode wasteCategory verifiedWeight')
+        .populate('approvedByAdminId', 'name')
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit),

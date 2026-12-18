@@ -226,7 +226,7 @@ describe('AI Classification Proxy Endpoint (/api/ai/classify)', () => {
     expect(res.body.data.mixedWaste).toBe(true);
     expect(res.body.data.detectedCategories).toEqual(['Paper', 'Plastic']);
     expect(res.body.data.friendlyHeadline).toBe('Waste Successfully Identified!');
-    expect(res.body.data.acknowledgement).toContain('mixed recyclable waste');
+    expect(res.body.data.acknowledgement).toContain('mixed segregated waste');
     expect(res.body.data.closingMessage).toContain('Thank you for contributing');
     expect(JSON.stringify(res.body.data)).not.toMatch(/crab|magister/i);
   });

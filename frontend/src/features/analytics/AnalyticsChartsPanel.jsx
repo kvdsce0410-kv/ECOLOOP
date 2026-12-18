@@ -62,7 +62,7 @@ export default function AnalyticsChartsPanel({ analytics }) {
         {localizedCategoryData.length === 0 ? (
           <ChartEmpty label={t('analytics.labelCategory')} t={t} />
         ) : (
-          <div className="h-72 w-full min-w-0">
+          <div className="h-72 sm:h-80 w-full min-w-0">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
@@ -70,16 +70,17 @@ export default function AnalyticsChartsPanel({ analytics }) {
                   dataKey="weight"
                   nameKey="displayCategory"
                   cx="50%"
-                  cy="50%"
-                  outerRadius={90}
-                  label={({ displayCategory, weight }) => `${displayCategory}: ${weight} ${t('common.kg')}`}
+                  cy="45%"
+                  outerRadius="68%"
+                  innerRadius="34%"
+                  paddingAngle={2}
                 >
                   {localizedCategoryData.map((entry, idx) => (
                     <Cell key={entry.category} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
                   ))}
                 </Pie>
-                <Tooltip />
-                <Legend />
+                <Tooltip formatter={(val) => `${val} ${t('common.kg')}`} />
+                <Legend wrapperStyle={{ fontSize: '12px' }} />
               </PieChart>
             </ResponsiveContainer>
           </div>

@@ -17,10 +17,6 @@ function errorHandler(err, req, res, _next) {
     err.name === 'MongoNetworkError' ||
     (typeof err.message === 'string' && err.message.includes('buffering timed out'))
   ) {
-    console.warn('[AI Studio] Database offline — returning mock empty response');
-    if (req.method === 'GET') {
-      return res.json(req.path.endsWith('s') || req.path.endsWith('s/') ? [] : {});
-    }
     return res.status(503).json({
       success: false,
       message: 'Service temporarily unavailable (database offline)',

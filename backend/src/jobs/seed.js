@@ -162,7 +162,7 @@ async function runSeed() {
     await Notification.create({
       userId: citizen._id,
       title: 'Welcome to EcoLoop',
-      message: 'Your initial Plastic pickup PKP-SEED-1001 has been recycled and +200 Eco-Points credited.',
+      message: 'Your initial Plastic pickup PKP-SEED-1001 has been processed and +200 Eco-Points credited.',
       type: 'reward',
       relatedPickupId: p1._id,
     });

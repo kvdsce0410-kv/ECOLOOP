@@ -91,7 +91,8 @@ async function getPickupById(req, res, next) {
   try {
     const pickup = await PickupRequest.findById(req.params.id)
       .populate('citizenId', 'name email phone address')
-      .populate('assignedAgentId', 'name email phone');
+      .populate('assignedAgentId', 'name email phone')
+      .populate('completionVerifiedBy', 'name email');
 
     if (!pickup) {
       return next(new AppError('Pickup request not found', 404));
@@ -141,7 +142,7 @@ async function verifyPickup(req, res, next) {
     });
 
     return sendSuccess(res, {
-      message: 'Waste collection verified and Eco-Points credited',
+      message: 'Waste collection verified; Eco-Points queued for Admin approval',
       data: result,
     });
   } catch (err) {
@@ -156,6 +157,8 @@ async function updatePickupStatus(req, res, next) {
       newStatus: req.body.status,
       adminUser: req.user,
       remarks: req.body.remarks,
+      verifiedWeight: req.body.verifiedWeight,
+      actualCategory: req.body.actualCategory,
     });
 
     return sendSuccess(res, {

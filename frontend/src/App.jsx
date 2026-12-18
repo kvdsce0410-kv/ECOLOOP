@@ -10,7 +10,10 @@ import AgentDashboard from './dashboards/agent/AgentDashboard';
 import AdminDashboard from './dashboards/admin/AdminDashboard';
 import { GoogleMapsEnabledContext } from './hooks/useAutocompleteSuggestions';
 
-const GOOGLE_MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
+const rawMapsKey = typeof import.meta.env.VITE_GOOGLE_MAPS_API_KEY === 'string'
+  ? import.meta.env.VITE_GOOGLE_MAPS_API_KEY.trim()
+  : '';
+const GOOGLE_MAPS_API_KEY = rawMapsKey && rawMapsKey !== '50' && rawMapsKey.length >= 15 ? rawMapsKey : '';
 
 function AppRoutes() {
   return (
@@ -87,7 +90,7 @@ export default function App() {
   }
 
   return (
-    <APIProvider apiKey={GOOGLE_MAPS_API_KEY} libraries={['places', 'marker']}>
+    <APIProvider apiKey={GOOGLE_MAPS_API_KEY} region="IN" libraries={['places', 'marker']}>
       {content}
     </APIProvider>
   );

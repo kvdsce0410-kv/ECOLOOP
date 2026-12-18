@@ -74,6 +74,7 @@ export default function WasteScannerPanel({ onSelectCategoryForPickup }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const fileInputRef = useRef(null);
+  const nativeCameraInputRef = useRef(null);
 
   const stopCameraStream = () => {
     if (streamRef.current) {
@@ -136,11 +137,11 @@ export default function WasteScannerPanel({ onSelectCategoryForPickup }) {
     setPreviewUrl(URL.createObjectURL(selected));
   };
 
-  const handleFileInputChange = (e) => {
+  const handleFileInputChange = (e, fromCamera = false) => {
     const selected = e.target.files?.[0];
     if (selected) {
       stopCameraStream();
-      handleFileSelected(selected, false);
+      handleFileSelected(selected, fromCamera);
     }
     e.target.value = '';
   };
@@ -320,7 +321,19 @@ export default function WasteScannerPanel({ onSelectCategoryForPickup }) {
     return translatedTipsFallback;
   })();
 
+  const detectedCategoriesList = Array.isArray(result?.detectedCategories)
+    ? result.detectedCategories.filter(Boolean)
+    : detectedCategory
+    ? [detectedCategory]
+    : [];
+  const isMixedWaste = Boolean(result?.mixedWaste || detectedCategoriesList.length > 1);
+  const translatedCategoriesJoined = detectedCategoriesList.map(translateCategory).join(', ');
+  const effectiveRate = result?.ecoPointsRate ?? result?.pointsPerKg ?? catDetails?.pointsPerKg ?? 0;
+
   const visibleDescription = (() => {
+    if (isLocalizedNonEnglish && isMixedWaste && translatedCategoriesJoined) {
+      return t('scanner.mixedDescription', { categories: translatedCategoriesJoined });
+    }
     if (isLocalizedNonEnglish && detectedCategory) {
       return t(`categories.${detectedCategory}.description`);
     }
@@ -331,6 +344,9 @@ export default function WasteScannerPanel({ onSelectCategoryForPickup }) {
   })();
 
   const visibleAcknowledgement = (() => {
+    if (isLocalizedNonEnglish && isMixedWaste && translatedCategoriesJoined) {
+      return t('scanner.mixedAcknowledgement', { categories: translatedCategoriesJoined });
+    }
     if (isLocalizedNonEnglish && detectedCategory) {
       return t(`categories.${detectedCategory}.acknowledgement`);
     }
@@ -349,14 +365,6 @@ export default function WasteScannerPanel({ onSelectCategoryForPickup }) {
       (detectedCategory ? t(`categories.${detectedCategory}.disposalRecommendations`) : '')
     );
   })();
-
-  const detectedCategoriesList = Array.isArray(result?.detectedCategories)
-    ? result.detectedCategories.filter(Boolean)
-    : detectedCategory
-    ? [detectedCategory]
-    : [];
-  const isMixedWaste = Boolean(result?.mixedWaste || detectedCategoriesList.length > 1);
-  const effectiveRate = result?.ecoPointsRate ?? result?.pointsPerKg ?? catDetails?.pointsPerKg ?? 0;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
@@ -388,9 +396,9 @@ export default function WasteScannerPanel({ onSelectCategoryForPickup }) {
           </Alert>
         )}
 
-        <div className="flex flex-col sm:flex-row flex-wrap gap-3">
-          <label className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-emerald-200 bg-mint-50 text-forest-800 text-sm font-semibold cursor-pointer hover:bg-emerald-100/70 transition-colors">
-            <Upload className="h-4 w-4" />
+        <div className="grid grid-cols-1 sm:flex sm:flex-row sm:flex-wrap gap-2.5 sm:gap-3">
+          <label className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-emerald-200 bg-mint-50 text-forest-800 text-sm font-semibold cursor-pointer hover:bg-emerald-100/70 transition-colors">
+            <Upload className="h-4 w-4 shrink-0" />
             <span>{t('scanner.uploadPhoto')}</span>
             <input
               ref={fileInputRef}
@@ -398,7 +406,21 @@ export default function WasteScannerPanel({ onSelectCategoryForPickup }) {
               accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
               className="hidden"
               disabled={loading}
-              onChange={handleFileInputChange}
+              onChange={(e) => handleFileInputChange(e, false)}
+            />
+          </label>
+
+          <label className="lg:hidden w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-emerald-200 bg-white text-forest-800 text-sm font-semibold cursor-pointer hover:bg-emerald-50 transition-colors">
+            <Camera className="h-4 w-4 shrink-0" />
+            <span>{t('scanner.nativeCamera')}</span>
+            <input
+              ref={nativeCameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              disabled={loading}
+              onChange={(e) => handleFileInputChange(e, true)}
             />
           </label>
 
@@ -408,9 +430,9 @@ export default function WasteScannerPanel({ onSelectCategoryForPickup }) {
               variant="secondary"
               onClick={startCamera}
               disabled={loading}
-              className="w-full sm:w-auto"
+              className="w-full sm:w-auto min-h-[44px]"
             >
-              <Camera className="h-4 w-4" />
+              <Camera className="h-4 w-4 shrink-0" />
               {t('scanner.useCamera')}
             </Button>
           ) : (
@@ -418,9 +440,9 @@ export default function WasteScannerPanel({ onSelectCategoryForPickup }) {
               type="button"
               variant="danger"
               onClick={stopCameraStream}
-              className="w-full sm:w-auto"
+              className="w-full sm:w-auto min-h-[44px]"
             >
-              <XCircle className="h-4 w-4" />
+              <XCircle className="h-4 w-4 shrink-0" />
               {t('scanner.closeCamera')}
             </Button>
           )}
@@ -435,8 +457,9 @@ export default function WasteScannerPanel({ onSelectCategoryForPickup }) {
                 ref={videoRef}
                 autoPlay
                 playsInline
+                webkit-playsinline="true"
                 muted
-                className="w-full h-56 sm:h-64 object-cover"
+                className="w-full aspect-[4/3] sm:aspect-video max-h-72 object-cover"
               />
               {!cameraReady && (
                 <div className="absolute inset-0 flex items-center justify-center bg-slate-900/70 text-white text-xs gap-2">
@@ -540,7 +563,11 @@ export default function WasteScannerPanel({ onSelectCategoryForPickup }) {
 
         {result && result.mode === 'model_not_configured' && (
           <Alert type="warning" title={t('scanner.modelUnavailableTitle')}>
-            <p>{result.message}</p>
+            <p>
+              {isLocalizedNonEnglish
+                ? t('scanner.modelUnavailableMsg')
+                : result.message || t('scanner.modelUnavailableMsg')}
+            </p>
           </Alert>
         )}
 
@@ -568,7 +595,11 @@ export default function WasteScannerPanel({ onSelectCategoryForPickup }) {
                 <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
                 <div>
                   <p className="font-bold uppercase tracking-wide">{t('scanner.lowConfidenceBanner')}</p>
-                  <p className="mt-0.5">{t('scanner.friendlyHeadline')}</p>
+                  <p className="mt-0.5">
+                    {t('scanner.lowConfidenceHint', {
+                      category: translateCategory(detectedCategory),
+                    })}
+                  </p>
                 </div>
               </div>
             ) : (

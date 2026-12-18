@@ -18,6 +18,8 @@
     "@tensorflow-models/mobilenet": "^2.1.1",
     "@tensorflow/tfjs": "^4.22.0",
     "@vis.gl/react-google-maps": "^1.10.2",
+    "i18next": "^27.2.13",
+    "react-i18next": "^18.0.3",
     "sharp": "^0.35.6"
   }
 }

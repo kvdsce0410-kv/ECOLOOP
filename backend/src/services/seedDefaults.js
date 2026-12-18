@@ -8,6 +8,7 @@ const RewardTransaction = require('../models/RewardTransaction');
 const RecyclingIntake = require('../models/RecyclingIntake');
 const Notification = require('../models/Notification');
 const { DEFAULT_WASTE_CATEGORIES, PICKUP_STATUS } = require('../config/constants');
+const env = require('../config/env');
 
 const DEFAULT_VOUCHERS = [
   {
@@ -56,7 +57,22 @@ async function ensureDefaultCategories() {
   for (const cat of DEFAULT_WASTE_CATEGORIES) {
     await WasteCategory.updateOne(
       { name: cat.name },
-      { $setOnInsert: cat },
+      {
+        $setOnInsert: {
+          name: cat.name,
+          slug: cat.slug,
+          isRecyclable: cat.isRecyclable,
+          pointsPerKg: cat.pointsPerKg,
+          carbonFactorPerKg: cat.carbonFactorPerKg,
+          active: true,
+        },
+        $set: {
+          acknowledgement: cat.acknowledgement,
+          recyclingInstructions: cat.recyclingInstructions,
+          disposalRecommendations: cat.disposalRecommendations,
+          preparationTips: cat.preparationTips,
+        },
+      },
       { upsert: true }
     );
   }
@@ -73,8 +89,8 @@ async function ensureInitialSeedAccounts() {
   const userCount = await User.countDocuments();
   if (userCount > 0) return;
 
-  const adminEmail = process.env.ADMIN_SEED_EMAIL || 'admin@ecoloop.local';
-  const adminPassword = process.env.ADMIN_SEED_PASSWORD || 'EcoAdmin@2026!';
+  const adminEmail = env.adminSeedEmail;
+  const adminPassword = env.adminSeedPassword;
 
   const admin = await User.create({
     name: 'Priya Nair (Admin)',
@@ -199,7 +215,7 @@ async function ensureInitialSeedAccounts() {
   await Notification.create({
     userId: citizen._id,
     title: 'Welcome to EcoLoop',
-    message: 'Your initial Plastic pickup PKP-SEED-1001 has been recycled and +200 Eco-Points credited.',
+    message: 'Your initial Plastic pickup PKP-SEED-1001 has been processed and +200 Eco-Points credited.',
     type: 'reward',
     relatedPickupId: p1._id,
   });

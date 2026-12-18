@@ -30,7 +30,7 @@ import PickupTimeline from '../../features/tracking/PickupTimeline';
 import PickupMapOverview from '../../features/tracking/PickupMapOverview';
 import RewardsWalletPanel from '../../features/rewards/RewardsWalletPanel';
 import NotificationsPanel from '../../features/notifications/NotificationsPanel';
-import api from '../../services/api';
+import api, { broadcastSync, subscribeSync } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { getDemoState, saveDemoState } from '../../services/demoStore';
@@ -61,7 +61,13 @@ export default function CitizenDashboard() {
   const [vouchers, setVouchers] = useState([]);
   const [rates, setRates] = useState(WASTE_CATEGORIES);
   const [notifications, setNotifications] = useState([]);
-  const [selectedPickup, setSelectedPickup] = useState(null);
+  const [selectedPickupId, setSelectedPickupId] = useState(null);
+  const selectedPickup = useMemo(
+    () => pickups.find((p) => p._id === selectedPickupId) || null,
+    [pickups, selectedPickupId]
+  );
+
+  const hasCoord = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
 
   const [booking, setBooking] = useState({
     wasteCategory: 'Plastic',
@@ -69,8 +75,8 @@ export default function CitizenDashboard() {
     pickupDate: new Date(Date.now() + 86400000).toISOString().split('T')[0],
     timeSlot: PICKUP_TIME_SLOTS[0],
     address: user?.address || '',
-    lat: DEFAULT_MAP_CENTER[0],
-    lng: DEFAULT_MAP_CENTER[1],
+    lat: hasCoord(user?.lat) ? Number(user.lat) : DEFAULT_MAP_CENTER[0],
+    lng: hasCoord(user?.lng) ? Number(user.lng) : DEFAULT_MAP_CENTER[1],
     additionalInstructions: '',
     aiScanId: null,
   });
@@ -82,8 +88,33 @@ export default function CitizenDashboard() {
     name: user?.name || '',
     phone: user?.phone || '',
     address: user?.address || '',
+    lat: hasCoord(user?.lat) ? Number(user.lat) : null,
+    lng: hasCoord(user?.lng) ? Number(user.lng) : null,
+    placeId: user?.placeId || null,
   });
   const [profileMsg, setProfileMsg] = useState('');
+
+  useEffect(() => {
+    if (!user) return;
+    setProfileForm({
+      name: user.name || '',
+      phone: user.phone || '',
+      address: user.address || '',
+      lat: hasCoord(user.lat) ? Number(user.lat) : null,
+      lng: hasCoord(user.lng) ? Number(user.lng) : null,
+      placeId: user.placeId || null,
+    });
+    setBooking((prev) =>
+      prev.address
+        ? prev
+        : {
+            ...prev,
+            address: user.address || '',
+            lat: hasCoord(user.lat) ? Number(user.lat) : prev.lat,
+            lng: hasCoord(user.lng) ? Number(user.lng) : prev.lng,
+          }
+    );
+  }, [user]);
 
   const unreadNotifCount = useMemo(
     () => notifications.filter((n) => !n.read).length,
@@ -125,11 +156,14 @@ export default function CitizenDashboard() {
 
           setSummary({
             ecoPointsBalance: demoCitizen.ecoPointsBalance,
+            pendingEcoPoints: myTx
+              .filter((tx) => tx.transactionType === 'earn' && tx.approvalStatus === 'pending')
+              .reduce((acc, tx) => acc + tx.points, 0),
             totalPointsEarned: demoCitizen.totalPointsEarned,
             totalWeightRecycled: demoCitizen.totalWeightRecycled,
             totalCo2Saved: demoCitizen.totalCo2Saved,
             activePickups: myPickups.filter((p) =>
-              ['Requested', 'Accepted', 'Assigned'].includes(p.status)
+              ['Requested', 'Accepted', 'Assigned', 'On the Way'].includes(p.status)
             ).length,
           });
           setPickups(myPickups);
@@ -182,21 +216,27 @@ export default function CitizenDashboard() {
     loadData();
   }, [loadData]);
 
-  // Keep citizen dashboard synchronized with Admin/Agent updates
+  // Keep citizen dashboard & open tracking modal synchronized with Admin/Agent updates
   useEffect(() => {
     if (isDemo) return undefined;
+    const syncAll = () => {
+      void loadData({ silent: true });
+      void refreshUser().catch(() => {});
+    };
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void loadData({ silent: true });
+        syncAll();
       }
-    }, 12000);
-    const onFocus = () => void loadData({ silent: true });
+    }, 5000);
+    const onFocus = () => syncAll();
+    const unsubscribe = subscribeSync(() => syncAll());
     window.addEventListener('focus', onFocus);
     return () => {
       clearInterval(timer);
+      unsubscribe();
       window.removeEventListener('focus', onFocus);
     };
-  }, [isDemo, loadData]);
+  }, [isDemo, loadData, refreshUser]);
 
   const handleBookPickup = async (e) => {
     e.preventDefault();
@@ -229,7 +269,7 @@ export default function CitizenDashboard() {
               newStatus: 'Requested',
               timestamp: new Date().toISOString(),
               updatedByRole: 'citizen',
-              remarks: booking.additionalInstructions || t('statuses.Requested'),
+              remarks: booking.additionalInstructions || 'Pickup scheduled by citizen',
             },
           ],
           createdAt: new Date().toISOString(),
@@ -257,6 +297,7 @@ export default function CitizenDashboard() {
         })
       );
       setBooking((b) => ({ ...b, additionalInstructions: '', aiScanId: null }));
+      broadcastSync('pickup-created');
       await loadData({ silent: true });
     } catch (err) {
       setBookingError(extractErrorMessage(err, t('citizen.failedBookPickup')));
@@ -343,13 +384,29 @@ export default function CitizenDashboard() {
         citizen.name = profileForm.name;
         citizen.phone = profileForm.phone;
         citizen.address = profileForm.address;
+        citizen.lat = profileForm.lat;
+        citizen.lng = profileForm.lng;
+        citizen.placeId = profileForm.placeId;
       }
       saveDemoState(state);
       setProfileMsg(t('citizen.profileUpdatedDemo'));
       return;
     }
-    await api.put('/citizens/profile', profileForm);
+    await api.put('/citizens/profile', {
+      name: profileForm.name,
+      phone: profileForm.phone,
+      address: profileForm.address,
+      lat: profileForm.lat,
+      lng: profileForm.lng,
+      placeId: profileForm.placeId,
+    });
     await refreshUser();
+    setBooking((prev) => ({
+      ...prev,
+      address: profileForm.address || prev.address,
+      lat: hasCoord(profileForm.lat) ? Number(profileForm.lat) : prev.lat,
+      lng: hasCoord(profileForm.lng) ? Number(profileForm.lng) : prev.lng,
+    }));
     setProfileMsg(t('citizen.profileUpdatedLive'));
   };
 
@@ -387,9 +444,15 @@ export default function CitizenDashboard() {
                   <StatCard
                     title={t('citizen.cardBalance')}
                     value={formatNumber(summary.ecoPointsBalance)}
-                    subtitle={t('citizen.cardEarned', {
-                      count: formatNumber(summary.totalPointsEarned),
-                    })}
+                    subtitle={
+                      Number(summary.pendingEcoPoints || 0) > 0
+                        ? t('citizen.pendingPointsBadge', {
+                            count: formatNumber(summary.pendingEcoPoints),
+                          })
+                        : t('citizen.cardEarned', {
+                            count: formatNumber(summary.totalPointsEarned),
+                          })
+                    }
                     icon={Award}
                     accent="emerald"
                   />
@@ -458,11 +521,17 @@ export default function CitizenDashboard() {
                                   : `${p.estimatedWeight} ${t('common.kg')} ${t('citizen.estLabel')}`}{' '}
                                 • {formatDate(p.pickupDate)}
                               </p>
+                              {p.assignedAgentId?.name && (
+                                <p className="text-[11px] text-forest-700 mt-0.5">
+                                  {t('citizen.assignedAgent')}: <strong>{p.assignedAgentId.name}</strong>
+                                  {p.assignedAgentId.phone ? ` (${p.assignedAgentId.phone})` : ''}
+                                </p>
+                              )}
                             </div>
                             <Button
                               size="sm"
                               variant="ghost"
-                              onClick={() => setSelectedPickup(p)}
+                              onClick={() => setSelectedPickupId(p._id)}
                             >
                               {t('citizen.track')}
                             </Button>
@@ -589,6 +658,7 @@ export default function CitizenDashboard() {
                       <input
                         type="date"
                         required
+                        min={new Date().toISOString().split('T')[0]}
                         value={booking.pickupDate}
                         onChange={(e) =>
                           setBooking((b) => ({ ...b, pickupDate: e.target.value }))
@@ -615,9 +685,27 @@ export default function CitizenDashboard() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      {t('citizen.pickupAddress')}
-                    </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        {t('citizen.pickupAddress')}
+                      </label>
+                      {user?.address && user.address !== booking.address && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBooking((b) => ({
+                              ...b,
+                              address: user.address,
+                              lat: hasCoord(user.lat) ? Number(user.lat) : b.lat,
+                              lng: hasCoord(user.lng) ? Number(user.lng) : b.lng,
+                            }))
+                          }
+                          className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                        >
+                          {t('citizen.useSavedAddress')}
+                        </button>
+                      )}
+                    </div>
                     <AddressAutocompleteInput
                       required
                       value={booking.address}
@@ -699,7 +787,7 @@ export default function CitizenDashboard() {
                             <Button
                               size="sm"
                               variant="secondary"
-                              onClick={() => setSelectedPickup(p)}
+                              onClick={() => setSelectedPickupId(p._id)}
                             >
                               {t('citizen.viewTimelineReceipt')}
                             </Button>
@@ -735,6 +823,11 @@ export default function CitizenDashboard() {
                               <strong className="text-slate-800">
                                 {p.assignedAgentId?.name || t('citizen.pendingAssignment')}
                               </strong>
+                              {p.assignedAgentId?.phone && (
+                                <span className="block text-[11px] text-slate-500">
+                                  {p.assignedAgentId.phone}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -791,49 +884,103 @@ export default function CitizenDashboard() {
                   <div className="p-4 rounded-xl bg-mint-50 border border-emerald-200">
                     <p className="text-xs text-slate-500">{t('citizen.completedPickups')}</p>
                     <p className="text-2xl font-bold text-forest-900 mt-1">
-                      {pickups.filter((p) => ['Collected', 'Recycled'].includes(p.status)).length}
+                      {pickups.filter((p) => ['Collected', 'Completed', 'Recycled'].includes(p.status)).length}
                     </p>
                   </div>
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[560px] text-sm text-left">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                        <th className="py-2 pr-4">{t('citizen.pickupCol')}</th>
-                        <th className="py-2 pr-4">{t('citizen.materialCol')}</th>
-                        <th className="py-2 pr-4">{t('citizen.verifiedWeightCol')}</th>
-                        <th className="py-2 pr-4">{t('citizen.pointsCol')}</th>
-                        <th className="py-2 pr-4">{t('citizen.co2SavedCol')}</th>
-                        <th className="py-2">{t('common.status')}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
+                {pickups.length === 0 ? (
+                  <EmptyState
+                    icon={FileBarChart2}
+                    title={t('citizen.noPickupsTitle')}
+                    description={t('citizen.noPickupsDesc')}
+                  />
+                ) : (
+                  <>
+                    <div className="md:hidden space-y-3">
                       {pickups.map((p) => (
-                        <tr key={p._id}>
-                          <td className="py-2.5 pr-4 font-semibold">{p.requestCode}</td>
-                          <td className="py-2.5 pr-4">
-                            {translateCategory(p.verifiedCategory || p.wasteCategory)}
-                          </td>
-                          <td className="py-2.5 pr-4">
-                            {p.verifiedWeight
-                              ? formatWeight(p.verifiedWeight)
-                              : t('common.pending')}
-                          </td>
-                          <td className="py-2.5 pr-4 font-semibold text-emerald-700">
-                            {p.receipt?.pointsAwarded ? `+${p.receipt.pointsAwarded}` : '—'}
-                          </td>
-                          <td className="py-2.5 pr-4">
-                            {p.receipt?.co2Saved ? formatCo2(p.receipt.co2Saved) : '—'}
-                          </td>
-                          <td className="py-2.5">
+                        <div
+                          key={p._id}
+                          className="p-3.5 rounded-xl border border-emerald-100 bg-mint-50/40 space-y-2 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900">{p.requestCode}</span>
                             <StatusBadge status={p.status} />
-                          </td>
-                        </tr>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <span className="text-slate-400 block">{t('citizen.materialCol')}</span>
+                              <strong className="text-slate-800">
+                                {translateCategory(p.verifiedCategory || p.wasteCategory)}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">
+                                {t('citizen.verifiedWeightCol')}
+                              </span>
+                              <strong className="text-slate-800">
+                                {p.verifiedWeight
+                                  ? formatWeight(p.verifiedWeight)
+                                  : t('common.pending')}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">{t('citizen.pointsCol')}</span>
+                              <strong className="text-emerald-700">
+                                {p.receipt?.pointsAwarded ? `+${p.receipt.pointsAwarded}` : '—'}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">{t('citizen.co2SavedCol')}</span>
+                              <strong className="text-slate-800">
+                                {p.receipt?.co2Saved ? formatCo2(p.receipt.co2Saved) : '—'}
+                              </strong>
+                            </div>
+                          </div>
+                        </div>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
+                    </div>
+
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full min-w-[560px] text-sm text-left">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                            <th className="py-2 pr-4">{t('citizen.pickupCol')}</th>
+                            <th className="py-2 pr-4">{t('citizen.materialCol')}</th>
+                            <th className="py-2 pr-4">{t('citizen.verifiedWeightCol')}</th>
+                            <th className="py-2 pr-4">{t('citizen.pointsCol')}</th>
+                            <th className="py-2 pr-4">{t('citizen.co2SavedCol')}</th>
+                            <th className="py-2">{t('common.status')}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {pickups.map((p) => (
+                            <tr key={p._id}>
+                              <td className="py-2.5 pr-4 font-semibold">{p.requestCode}</td>
+                              <td className="py-2.5 pr-4">
+                                {translateCategory(p.verifiedCategory || p.wasteCategory)}
+                              </td>
+                              <td className="py-2.5 pr-4">
+                                {p.verifiedWeight
+                                  ? formatWeight(p.verifiedWeight)
+                                  : t('common.pending')}
+                              </td>
+                              <td className="py-2.5 pr-4 font-semibold text-emerald-700">
+                                {p.receipt?.pointsAwarded ? `+${p.receipt.pointsAwarded}` : '—'}
+                              </td>
+                              <td className="py-2.5 pr-4">
+                                {p.receipt?.co2Saved ? formatCo2(p.receipt.co2Saved) : '—'}
+                              </td>
+                              <td className="py-2.5">
+                                <StatusBadge status={p.status} />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
               </Card>
             }
           />
@@ -887,10 +1034,35 @@ export default function CitizenDashboard() {
                     <AddressAutocompleteInput
                       required
                       value={profileForm.address}
-                      onChange={(val) => setProfileForm((f) => ({ ...f, address: val }))}
+                      onChange={(val) =>
+                        setProfileForm((f) => ({
+                          ...f,
+                          address: val,
+                          lat: null,
+                          lng: null,
+                          placeId: null,
+                        }))
+                      }
+                      onPlaceSelect={({ address, lat, lng, placeId }) =>
+                        setProfileForm((f) => ({
+                          ...f,
+                          address,
+                          lat: Number.isFinite(lat) ? lat : null,
+                          lng: Number.isFinite(lng) ? lng : null,
+                          placeId: placeId || null,
+                        }))
+                      }
                       placeholder={t('auth.addressPh')}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
+                    {hasCoord(profileForm.lat) && hasCoord(profileForm.lng) && (
+                      <p className="mt-1.5 text-[11px] font-medium text-emerald-700">
+                        {t('auth.coordsCaptured', {
+                          lat: Number(profileForm.lat).toFixed(4),
+                          lng: Number(profileForm.lng).toFixed(4),
+                        })}
+                      </p>
+                    )}
                   </div>
                   <Button type="submit">{t('citizen.saveProfile')}</Button>
                 </form>
@@ -903,12 +1075,24 @@ export default function CitizenDashboard() {
       {/* Tracking Timeline & Receipt Modal */}
       <Modal
         open={Boolean(selectedPickup)}
-        onClose={() => setSelectedPickup(null)}
+        onClose={() => setSelectedPickupId(null)}
         title={t('citizen.trackingDetailsTitle', { code: selectedPickup?.requestCode || '' })}
         maxWidth="max-w-2xl"
       >
         {selectedPickup && (
           <div className="space-y-5">
+            {selectedPickup.assignedAgentId?.name && (
+              <div className="p-3 rounded-xl bg-mint-50 border border-emerald-100 text-xs flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {t('citizen.assignedAgent')}:{' '}
+                  <strong className="text-forest-900">{selectedPickup.assignedAgentId.name}</strong>
+                </span>
+                {selectedPickup.assignedAgentId.phone && (
+                  <span className="text-slate-600">{selectedPickup.assignedAgentId.phone}</span>
+                )}
+              </div>
+            )}
+
             <PickupTimeline
               status={selectedPickup.status}
               trackingHistory={selectedPickup.trackingHistory}

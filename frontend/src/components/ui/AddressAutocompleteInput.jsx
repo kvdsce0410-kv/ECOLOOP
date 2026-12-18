@@ -1,11 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, MapPin } from 'lucide-react';
+import { AlertCircle, Loader2, MapPin, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   isQuotaError,
   useAutocompleteSuggestions,
   useGoogleMapsEnabled,
 } from '../../hooks/useAutocompleteSuggestions';
+
+function parseAddressComponents(components = []) {
+  if (!Array.isArray(components)) return {};
+  const findComp = (type) =>
+    components.find((c) => Array.isArray(c?.types) && c.types.includes(type));
+
+  const localityComp =
+    findComp('sublocality_level_1') || findComp('sublocality') || findComp('locality');
+  const cityComp = findComp('locality') || findComp('administrative_area_level_2');
+  const stateComp = findComp('administrative_area_level_1');
+  const postalComp = findComp('postal_code');
+  const countryComp = findComp('country');
+
+  return {
+    locality: localityComp?.longText || localityComp?.shortText || '',
+    city: cityComp?.longText || cityComp?.shortText || '',
+    state: stateComp?.longText || stateComp?.shortText || '',
+    postalCode: postalComp?.longText || postalComp?.shortText || '',
+    country: countryComp?.longText || countryComp?.shortText || '',
+  };
+}
 
 function PlacesAddressAutocompleteInput({
   value,
@@ -21,18 +42,17 @@ function PlacesAddressAutocompleteInput({
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [selecting, setSelecting] = useState(false);
+  const [selectionError, setSelectionError] = useState(false);
 
   const containerRef = useRef(null);
   const suppressedValueRef = useRef(value || '');
 
   const trimmedValue = (value || '').trim();
-  const shouldFetch =
-    isOpen && trimmedValue.length >= 2 && trimmedValue !== suppressedValueRef.current.trim();
+  const isDirtySinceSelect = trimmedValue !== suppressedValueRef.current.trim();
+  const shouldFetch = isOpen && trimmedValue.length >= 2 && isDirtySinceSelect;
 
-  const { placesLib, suggestions, isLoading, resetSession } = useAutocompleteSuggestions(
-    value,
-    shouldFetch
-  );
+  const { placesLib, suggestions, isLoading, error, hasSearched, retry, resetSession } =
+    useAutocompleteSuggestions(value, shouldFetch);
 
   const placeSuggestions = suggestions.filter((s) => Boolean(s?.placePrediction));
 
@@ -60,6 +80,7 @@ function PlacesAddressAutocompleteInput({
       onChange(fallbackAddress);
       setIsOpen(false);
       setActiveIndex(-1);
+      setSelectionError(false);
 
       if (!placesLib) {
         resetSession();
@@ -70,14 +91,18 @@ function PlacesAddressAutocompleteInput({
       try {
         const place = pred.toPlace();
         await place.fetchFields({
-          fields: ['formattedAddress', 'location', 'displayName'],
+          fields: ['formattedAddress', 'location', 'displayName', 'addressComponents'],
         });
 
         const formattedAddress = place.formattedAddress || fallbackAddress;
-        const lat =
+        const rawLat =
           typeof place.location?.lat === 'function' ? place.location.lat() : place.location?.lat;
-        const lng =
+        const rawLng =
           typeof place.location?.lng === 'function' ? place.location.lng() : place.location?.lng;
+        const hasValidLat =
+          rawLat !== null && rawLat !== undefined && Number.isFinite(Number(rawLat));
+        const hasValidLng =
+          rawLng !== null && rawLng !== undefined && Number.isFinite(Number(rawLng));
 
         suppressedValueRef.current = formattedAddress;
         onChange(formattedAddress);
@@ -85,16 +110,18 @@ function PlacesAddressAutocompleteInput({
         if (onPlaceSelect) {
           onPlaceSelect({
             address: formattedAddress,
-            lat: Number.isFinite(Number(lat)) ? Number(Number(lat).toFixed(6)) : undefined,
-            lng: Number.isFinite(Number(lng)) ? Number(Number(lng).toFixed(6)) : undefined,
+            lat: hasValidLat ? Number(Number(rawLat).toFixed(6)) : undefined,
+            lng: hasValidLng ? Number(Number(rawLng).toFixed(6)) : undefined,
             placeId: pred.placeId,
             displayName: place.displayName,
+            addressComponents: parseAddressComponents(place.addressComponents),
           });
         }
       } catch (err) {
         if (isQuotaError(err)) {
           window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
         }
+        setSelectionError(true);
         if (onPlaceSelect) {
           onPlaceSelect({
             address: fallbackAddress,
@@ -112,6 +139,7 @@ function PlacesAddressAutocompleteInput({
   const handleInputChange = (e) => {
     const nextValue = e.target.value;
     suppressedValueRef.current = '';
+    setSelectionError(false);
     onChange(nextValue);
     setIsOpen(true);
   };
@@ -136,11 +164,16 @@ function PlacesAddressAutocompleteInput({
     }
   };
 
+  const showEmptyNotice =
+    !isLoading && !error && hasSearched && placeSuggestions.length === 0;
+
   const showDropdown =
     isOpen &&
     trimmedValue.length >= 2 &&
-    trimmedValue !== suppressedValueRef.current.trim() &&
-    (isLoading || placeSuggestions.length > 0);
+    isDirtySinceSelect &&
+    (isLoading || placeSuggestions.length > 0 || showEmptyNotice);
+
+  const activeError = Boolean(error) || selectionError;
 
   return (
     <div ref={containerRef} className="relative">
@@ -153,7 +186,7 @@ function PlacesAddressAutocompleteInput({
           value={value}
           onChange={handleInputChange}
           onFocus={() => {
-            if (trimmedValue.length >= 2 && trimmedValue !== suppressedValueRef.current.trim()) {
+            if (trimmedValue.length >= 2 && isDirtySinceSelect) {
               setIsOpen(true);
             }
           }}
@@ -173,6 +206,31 @@ function PlacesAddressAutocompleteInput({
         </span>
       </div>
 
+      {activeError && (
+        <div
+          role="alert"
+          className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800"
+        >
+          <span className="flex items-center gap-1.5 min-w-0">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+            <span>{t('common.autocompleteUnavailable')}</span>
+          </span>
+          {error && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsOpen(true);
+                retry();
+              }}
+              className="inline-flex shrink-0 items-center gap-1 font-semibold text-amber-950 hover:underline"
+            >
+              <RotateCcw className="h-3 w-3" />
+              {t('common.retry')}
+            </button>
+          )}
+        </div>
+      )}
+
       {showDropdown && (
         <div
           role="listbox"
@@ -182,6 +240,10 @@ function PlacesAddressAutocompleteInput({
             <div className="flex items-center gap-2 px-3.5 py-3 text-xs text-slate-500">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600" />
               <span>{t('common.searchingLocations')}</span>
+            </div>
+          ) : showEmptyNotice ? (
+            <div className="px-3.5 py-3 text-xs text-slate-500">
+              {t('common.noAddressMatches')}
             </div>
           ) : (
             <ul className="max-h-60 divide-y divide-slate-100 overflow-y-auto overscroll-contain">

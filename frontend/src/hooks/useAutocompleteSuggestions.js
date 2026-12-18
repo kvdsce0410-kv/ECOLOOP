@@ -23,22 +23,48 @@ export function isQuotaError(err) {
   );
 }
 
+const DEFAULT_INDIA_OPTIONS = {
+  includedRegionCodes: ['in'],
+  region: 'in',
+};
+
+function serializeAutocompleteOptions(opts = {}) {
+  const regionCodes = Array.isArray(opts.includedRegionCodes)
+    ? opts.includedRegionCodes.join(',')
+    : '';
+  const primaryTypes = Array.isArray(opts.includedPrimaryTypes)
+    ? opts.includedPrimaryTypes.join(',')
+    : '';
+  return [opts.language ?? '', opts.region ?? '', regionCodes, primaryTypes].join('|');
+}
+
 /**
- * Fetches debounced Places (New) autocomplete suggestions with session-token
- * reuse, request-key deduplication, and no automatic retries on failures.
+ * Fetches debounced Places (New) autocomplete suggestions with Indian region
+ * support, session-token reuse, request-key deduplication, and explicit retry.
  */
-export function useAutocompleteSuggestions(inputString, enabled = true) {
+export function useAutocompleteSuggestions(
+  inputString,
+  enabled = true,
+  requestOptions = DEFAULT_INDIA_OPTIONS
+) {
   const placesLib = useMapsLibrary('places');
 
   const sessionTokenRef = useRef(null);
   const lastFetchedKeyRef = useRef(null);
+  const requestOptionsRef = useRef(requestOptions);
+
+  useEffect(() => {
+    requestOptionsRef.current = requestOptions;
+  });
 
   const [suggestions, setSuggestions] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [hasSearched, setHasSearched] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
 
   const trimmed = typeof inputString === 'string' ? inputString.trim() : '';
+  const optionsKey = serializeAutocompleteOptions(requestOptions);
 
   useEffect(() => {
     if (!placesLib || !enabled) {
@@ -50,11 +76,12 @@ export function useAutocompleteSuggestions(inputString, enabled = true) {
       lastFetchedKeyRef.current = null;
       setSuggestions((prev) => (prev.length > 0 ? [] : prev));
       setError(null);
+      setHasSearched(false);
       setIsLoading(false);
       return undefined;
     }
 
-    const requestKey = `${trimmed}::${retryCount}`;
+    const requestKey = `${trimmed}::${optionsKey}::${retryCount}`;
     if (lastFetchedKeyRef.current === requestKey) {
       return undefined;
     }
@@ -76,7 +103,9 @@ export function useAutocompleteSuggestions(inputString, enabled = true) {
         sessionTokenRef.current = new AutocompleteSessionToken();
       }
 
+      const opts = requestOptionsRef.current || DEFAULT_INDIA_OPTIONS;
       const request = {
+        ...opts,
         input: trimmed,
         sessionToken: sessionTokenRef.current,
       };
@@ -89,12 +118,14 @@ export function useAutocompleteSuggestions(inputString, enabled = true) {
           if (cancelled) return;
           completed = true;
           setSuggestions(Array.isArray(res?.suggestions) ? res.suggestions : []);
+          setHasSearched(true);
           setIsLoading(false);
         })
         .catch((err) => {
           if (cancelled) return;
           completed = true;
           setSuggestions([]);
+          setHasSearched(true);
           setIsLoading(false);
           if (isQuotaError(err)) {
             window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
@@ -113,11 +144,12 @@ export function useAutocompleteSuggestions(inputString, enabled = true) {
         setIsLoading(false);
       }
     };
-  }, [placesLib, enabled, trimmed, retryCount]);
+  }, [placesLib, enabled, trimmed, optionsKey, retryCount]);
 
   const retry = useCallback(() => {
     lastFetchedKeyRef.current = null;
     setError(null);
+    setHasSearched(false);
     setRetryCount((c) => c + 1);
   }, []);
 
@@ -126,6 +158,7 @@ export function useAutocompleteSuggestions(inputString, enabled = true) {
     lastFetchedKeyRef.current = null;
     setError(null);
     setSuggestions([]);
+    setHasSearched(false);
     setIsLoading(false);
   }, []);
 
@@ -134,6 +167,7 @@ export function useAutocompleteSuggestions(inputString, enabled = true) {
     suggestions,
     isLoading,
     error,
+    hasSearched,
     retry,
     resetSession,
   };

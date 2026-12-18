@@ -68,7 +68,7 @@ async function getPublicStats(_req, res, next) {
       PickupRequest.aggregate([
         {
           $match: {
-            status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.RECYCLED] },
+            status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.COMPLETED, PICKUP_STATUS.RECYCLED] },
           },
         },
         {

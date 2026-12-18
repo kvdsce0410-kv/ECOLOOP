@@ -1,5 +1,10 @@
 import { createContext, useContext, useEffect, useState } from 'react';
-import api from '../services/api';
+import api, {
+  clearAuthStorageSession,
+  getAuthStorageItem,
+  setAuthStorageSession,
+  updateAuthStorageUser,
+} from '../services/api';
 import { DEMO_USERS } from '../services/demoStore';
 
 const AuthContext = createContext(null);
@@ -7,13 +12,13 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     try {
-      const saved = localStorage.getItem('ecoloop_user');
+      const saved = getAuthStorageItem('ecoloop_user');
       return saved ? JSON.parse(saved) : null;
     } catch {
       return null;
     }
   });
-  const [mode, setMode] = useState(() => localStorage.getItem('ecoloop_mode') || 'live');
+  const [mode, setMode] = useState(() => getAuthStorageItem('ecoloop_mode') || 'live');
   const [backendStatus, setBackendStatus] = useState({ checked: false, online: false, aiOnline: false });
   const [loading, setLoading] = useState(true);
 
@@ -45,19 +50,18 @@ export function AuthProvider({ children }) {
     async function bootstrap() {
       await checkBackendHealth(2);
 
-      const token = localStorage.getItem('ecoloop_token');
-      const savedMode = localStorage.getItem('ecoloop_mode') || 'live';
+      const token = getAuthStorageItem('ecoloop_token');
+      const savedMode = getAuthStorageItem('ecoloop_mode') || 'live';
       if (token && savedMode === 'live') {
         try {
           const res = await api.get('/auth/me');
           if (active && res.data?.data?.user) {
             setUser(res.data.data.user);
-            localStorage.setItem('ecoloop_user', JSON.stringify(res.data.data.user));
+            updateAuthStorageUser(res.data.data.user);
           }
         } catch {
           if (active) {
-            localStorage.removeItem('ecoloop_token');
-            localStorage.removeItem('ecoloop_user');
+            clearAuthStorageSession();
             setUser(null);
           }
         }
@@ -80,9 +84,7 @@ export function AuthProvider({ children }) {
   const loginLive = async (email, password) => {
     const res = await api.post('/auth/login', { email, password });
     const { token, user: loggedInUser } = res.data.data;
-    localStorage.setItem('ecoloop_mode', 'live');
-    localStorage.setItem('ecoloop_token', token);
-    localStorage.setItem('ecoloop_user', JSON.stringify(loggedInUser));
+    setAuthStorageSession({ token, user: loggedInUser, mode: 'live' });
     setMode('live');
     setUser(loggedInUser);
     return loggedInUser;
@@ -91,9 +93,7 @@ export function AuthProvider({ children }) {
   const registerLive = async (payload) => {
     const res = await api.post('/auth/register', payload);
     const { token, user: newUser } = res.data.data;
-    localStorage.setItem('ecoloop_mode', 'live');
-    localStorage.setItem('ecoloop_token', token);
-    localStorage.setItem('ecoloop_user', JSON.stringify(newUser));
+    setAuthStorageSession({ token, user: newUser, mode: 'live' });
     setMode('live');
     setUser(newUser);
     return newUser;
@@ -101,9 +101,7 @@ export function AuthProvider({ children }) {
 
   const loginDemo = (role = 'citizen') => {
     const demoUser = DEMO_USERS.find((u) => u.role === role) || DEMO_USERS[0];
-    localStorage.setItem('ecoloop_mode', 'demo');
-    localStorage.removeItem('ecoloop_token');
-    localStorage.setItem('ecoloop_user', JSON.stringify(demoUser));
+    setAuthStorageSession({ token: null, user: demoUser, mode: 'demo' });
     setMode('demo');
     setUser(demoUser);
     return demoUser;
@@ -115,15 +113,13 @@ export function AuthProvider({ children }) {
     const refreshed = res.data?.data?.user;
     if (refreshed) {
       setUser(refreshed);
-      localStorage.setItem('ecoloop_user', JSON.stringify(refreshed));
+      updateAuthStorageUser(refreshed);
     }
     return refreshed;
   };
 
   const logout = () => {
-    localStorage.removeItem('ecoloop_token');
-    localStorage.removeItem('ecoloop_user');
-    localStorage.setItem('ecoloop_mode', 'live');
+    clearAuthStorageSession();
     setMode('live');
     setUser(null);
   };

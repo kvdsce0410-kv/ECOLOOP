@@ -45,6 +45,27 @@ const rewardTransactionSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    approvalStatus: {
+      type: String,
+      enum: ['pending', 'approved', 'rejected'],
+      default: 'approved',
+      index: true,
+    },
+    approvedByAdminId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    approvedAt: {
+      type: Date,
+      default: null,
+    },
+    rejectionReason: {
+      type: String,
+      trim: true,
+      maxlength: 400,
+      default: '',
+    },
   },
   { timestamps: true }
 );

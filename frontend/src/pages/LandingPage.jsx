@@ -23,7 +23,6 @@ import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
 import Alert from '../components/ui/Alert';
 import api from '../services/api';
-import { DEMO_PUBLIC_STATS } from '../services/demoStore';
 import { useLanguage } from '../context/LanguageContext';
 import { CATEGORY_MAP, WASTE_CATEGORIES } from '../utils/constants';
 import { formatNumber } from '../utils/formatters';
@@ -34,7 +33,11 @@ const FEATURE_ICONS = [Sparkles, MapPin, ShieldCheck, Truck, Award, BarChart3];
 export default function LandingPage() {
   const { t, lang, translateCategory } = useLanguage();
   const [stats, setStats] = useState({
-    ...DEMO_PUBLIC_STATS,
+    totalWeightRecycled: 0,
+    totalCo2Saved: 0,
+    activeCitizens: 0,
+    completedPickups: 0,
+    isDemo: false,
     loaded: false,
   });
   const [categories, setCategories] = useState(WASTE_CATEGORIES);
@@ -49,8 +52,11 @@ export default function LandingPage() {
         if (active && res.data?.data) {
           const data = res.data.data;
           setStats({
-            ...data,
-            isDemo: !data.isLiveDatabase,
+            totalWeightRecycled: Number(data.totalWeightRecycled || 0),
+            totalCo2Saved: Number(data.totalCo2Saved || 0),
+            activeCitizens: Number(data.activeCitizens || 0),
+            completedPickups: Number(data.completedPickups || 0),
+            isDemo: false,
             loaded: true,
           });
           if (Array.isArray(data.wasteCategories) && data.wasteCategories.length > 0) {
@@ -59,7 +65,14 @@ export default function LandingPage() {
         }
       } catch {
         if (active) {
-          setStats({ ...DEMO_PUBLIC_STATS, isDemo: true, loaded: true });
+          setStats({
+            totalWeightRecycled: 0,
+            totalCo2Saved: 0,
+            activeCitizens: 0,
+            completedPickups: 0,
+            isDemo: false,
+            loaded: true,
+          });
         }
       }
     }
@@ -133,14 +146,8 @@ export default function LandingPage() {
                 <span className="text-xs font-semibold uppercase tracking-wider text-emerald-200">
                   {t('landing.liveImpact')}
                 </span>
-                <span
-                  className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
-                    stats.isDemo
-                      ? 'bg-amber-400/20 text-amber-200 border border-amber-300/30'
-                      : 'bg-emerald-400/20 text-emerald-200 border border-emerald-300/30'
-                  }`}
-                >
-                  {stats.isDemo ? t('landing.sampleDemoData') : t('landing.liveDatabase')}
+                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 border border-emerald-300/30">
+                  {t('landing.liveDatabase')}
                 </span>
               </div>
 

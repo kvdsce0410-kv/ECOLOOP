@@ -30,9 +30,9 @@ export default function PublicNavbar() {
   return (
     <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-emerald-100">
       <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
-        <Link to="/" onClick={() => setOpen(false)} className="shrink-0">
+        <div className="shrink-0">
           <Logo />
-        </Link>
+        </div>
 
         <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600">
           {navLinks.map((item) => (

@@ -25,8 +25,14 @@ export default function LocationPickerMap({ lat, lng, onChange }) {
   const mapsEnabled = useGoogleMapsEnabled();
   const [geoError, setGeoError] = useState('');
 
-  const validLat = Number.isFinite(Number(lat)) ? Number(lat) : DEFAULT_MAP_CENTER[0];
-  const validLng = Number.isFinite(Number(lng)) ? Number(lng) : DEFAULT_MAP_CENTER[1];
+  const validLat =
+    lat !== null && lat !== undefined && lat !== '' && Number.isFinite(Number(lat))
+      ? Number(lat)
+      : DEFAULT_MAP_CENTER[0];
+  const validLng =
+    lng !== null && lng !== undefined && lng !== '' && Number.isFinite(Number(lng))
+      ? Number(lng)
+      : DEFAULT_MAP_CENTER[1];
   const position = { lat: validLat, lng: validLng };
 
   const handleUseMyLocation = () => {

@@ -3,16 +3,24 @@ import { useLanguage } from '../../context/LanguageContext';
 import { formatDateTime } from '../../utils/formatters';
 
 export default function PickupTimeline({ status, trackingHistory = [], rejectionReason = '' }) {
-  const { t, translateStatus, translateRole } = useLanguage();
-  const hasAcceptedStage =
-    status === 'Accepted' || trackingHistory.some((h) => h.newStatus === 'Accepted');
-  const progressStages = hasAcceptedStage
-    ? ['Requested', 'Accepted', 'Assigned', 'Collected', 'Recycled']
-    : ['Requested', 'Assigned', 'Collected', 'Recycled'];
+  const { t, translateStatus, translateRole, localizeRemark } = useLanguage();
 
-  const currentIdx = progressStages.indexOf(status);
+  const adminAccepted = trackingHistory.some(
+    (h) => h.newStatus === 'Accepted' && h.updatedByRole === 'admin'
+  );
+  const agentAccepted =
+    trackingHistory.some((h) => h.newStatus === 'Accepted' && h.updatedByRole === 'agent') ||
+    (status === 'Accepted' && !adminAccepted && trackingHistory.some((h) => h.newStatus === 'Assigned'));
+
+  const progressStages = ['Requested'];
+  if (adminAccepted) progressStages.push('Accepted');
+  progressStages.push('Assigned');
+  if (agentAccepted) progressStages.push('Accepted');
+  progressStages.push('On the Way', 'Collected', 'Completed', 'Recycled');
+
+  const currentIdx = progressStages.lastIndexOf(status);
   const lastRejection = [...trackingHistory].reverse().find((h) => h.newStatus === 'Rejected');
-  const reasonText = rejectionReason || lastRejection?.remarks || '';
+  const reasonText = localizeRemark(rejectionReason || lastRejection?.remarks || '');
 
   return (
     <div className="space-y-5">
@@ -29,15 +37,11 @@ export default function PickupTimeline({ status, trackingHistory = [], rejection
           </div>
         </div>
       ) : (
-        <div
-          className={`grid gap-2 ${
-            progressStages.length === 5 ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2 sm:grid-cols-4'
-          }`}
-        >
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5">
           {progressStages.map((stage, idx) => {
             const done = currentIdx >= 0 && idx <= currentIdx;
             return (
-              <div key={stage} className="flex flex-col items-center text-center">
+              <div key={`${stage}-${idx}`} className="flex flex-col items-center text-center">
                 <div
                   className={`h-8 w-8 rounded-full flex items-center justify-center border ${
                     done
@@ -48,7 +52,7 @@ export default function PickupTimeline({ status, trackingHistory = [], rejection
                   {done ? <CheckCircle2 className="h-4 w-4" /> : <Circle className="h-4 w-4" />}
                 </div>
                 <span
-                  className={`text-xs font-semibold mt-1.5 ${
+                  className={`text-[11px] font-semibold mt-1.5 leading-tight ${
                     done ? 'text-forest-800' : 'text-slate-400'
                   }`}
                 >
@@ -88,7 +92,7 @@ export default function PickupTimeline({ status, trackingHistory = [], rejection
                     </span>
                     <span className="text-slate-500">{formatDateTime(entry.timestamp)}</span>
                   </div>
-                  {entry.remarks && <p className="text-slate-600 mt-0.5">{entry.remarks}</p>}
+                  {entry.remarks && <p className="text-slate-600 mt-0.5">{localizeRemark(entry.remarks)}</p>}
                   <p className="text-[11px] text-slate-400 mt-0.5">
                     {t('timeline.updatedBy', { role: translateRole(entry.updatedByRole) })}
                   </p>

@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const PickupRequest = require('../models/PickupRequest');
 const WasteCategory = require('../models/WasteCategory');
 const RewardTransaction = require('../models/RewardTransaction');
 const Voucher = require('../models/Voucher');
@@ -7,6 +8,7 @@ const { DEFAULT_WASTE_CATEGORIES } = require('../config/constants');
 const { AppError } = require('../middleware/errorHandler');
 const { generateCouponCode } = require('../utils/codeGenerator');
 const { createNotification } = require('./notificationService');
+const { isEmbeddedStoreActive } = require('../config/embeddedStore');
 
 async function getCategoryConfig(categoryName) {
   const dbCat = await WasteCategory.findOne({ name: categoryName });
@@ -40,8 +42,6 @@ async function calculateRewardMetrics(categoryName, verifiedWeight) {
  * Executes fn(session) inside a MongoDB transaction when running on a replica set,
  * falling back cleanly to standalone execution when transactions are unsupported.
  */
-const { isEmbeddedStoreActive } = require('../config/embeddedStore');
-
 async function runWithOptionalTransaction(fn) {
   if (isEmbeddedStoreActive() || mongoose.connection.readyState !== 1) {
     return fn(null);
@@ -68,6 +68,10 @@ async function runWithOptionalTransaction(fn) {
   }
 }
 
+/**
+ * Creates a pending Eco-Points earn transaction after agent waste collection verification.
+ * Points are credited to the citizen balance only once an Admin verifies completion or approves the reward.
+ */
 async function awardPointsForVerifiedPickup({
   citizenId,
   pickupId,
@@ -80,63 +84,203 @@ async function awardPointsForVerifiedPickup({
     transactionType: 'earn',
   });
   if (existingTx) {
-    throw new AppError('Reward points have already been credited for this pickup', 409);
+    throw new AppError('Reward points have already been recorded for this pickup', 409);
   }
 
   const metrics = await calculateRewardMetrics(category, verifiedWeight);
+  const citizen = await User.findById(citizenId);
+  if (!citizen) {
+    throw new AppError('Citizen account not found', 404);
+  }
 
-  const transactionRecord = await runWithOptionalTransaction(async (session) => {
-    const opts = session ? { session, new: true } : { new: true };
-    const updatedUser = await User.findOneAndUpdate(
-      { _id: citizenId },
+  const tx = await RewardTransaction.create({
+    citizenId,
+    pickupId,
+    transactionType: 'earn',
+    points: metrics.pointsAwarded,
+    balanceAfter: citizen.ecoPointsBalance || 0,
+    approvalStatus: 'pending',
+    description: `Verified ${Number(verifiedWeight).toFixed(2)} kg ${category} (${requestCode})`,
+  });
+
+  return {
+    ...metrics,
+    approvalStatus: 'pending',
+    transaction: tx,
+    balanceAfter: citizen.ecoPointsBalance || 0,
+  };
+}
+
+/**
+ * Admin approval of a pending Eco-Points earn transaction (by transactionId or pickupId).
+ * Atomically claims the pending transaction and credits the citizen wallet & impact totals.
+ */
+async function approveRewardTransaction({
+  transactionId = null,
+  pickupId = null,
+  adminUser,
+  allowAlreadyProcessed = false,
+}) {
+  const lookup = transactionId
+    ? await RewardTransaction.findById(transactionId)
+    : await RewardTransaction.findOne({ pickupId, transactionType: 'earn' });
+
+  if (!lookup) {
+    if (allowAlreadyProcessed) {
+      return { approved: false, alreadyProcessed: false, transaction: null };
+    }
+    throw new AppError('Reward transaction not found', 404);
+  }
+
+  if (lookup.transactionType !== 'earn') {
+    throw new AppError('Only earned Eco-Points transactions require approval', 400);
+  }
+
+  if (lookup.approvalStatus === 'approved') {
+    if (allowAlreadyProcessed) {
+      return { approved: false, alreadyProcessed: true, transaction: lookup };
+    }
+    throw new AppError('Eco-Points transaction has already been approved', 409);
+  }
+
+  if (lookup.approvalStatus === 'rejected') {
+    if (allowAlreadyProcessed) {
+      return { approved: false, alreadyProcessed: true, transaction: lookup };
+    }
+    throw new AppError('Rejected Eco-Points transaction cannot be approved', 409);
+  }
+
+  const pickup = lookup.pickupId ? await PickupRequest.findById(lookup.pickupId) : null;
+  const verifiedWeight = Number(pickup?.verifiedWeight || pickup?.estimatedWeight || 0);
+  let co2Saved = Number(pickup?.receipt?.co2Saved || 0);
+  if (!co2Saved && pickup && verifiedWeight > 0) {
+    const metrics = await calculateRewardMetrics(
+      pickup.verifiedCategory || pickup.wasteCategory,
+      verifiedWeight
+    );
+    co2Saved = metrics.co2Saved;
+  }
+
+  const approvalResult = await runWithOptionalTransaction(async (session) => {
+    const now = new Date();
+    const claimedTx = await RewardTransaction.findOneAndUpdate(
+      { _id: lookup._id, approvalStatus: 'pending' },
       {
-        $inc: {
-          ecoPointsBalance: metrics.pointsAwarded,
-          totalPointsEarned: metrics.pointsAwarded,
-          totalWeightRecycled: Number(verifiedWeight),
-          totalCo2Saved: metrics.co2Saved,
+        $set: {
+          approvalStatus: 'approved',
+          approvedByAdminId: adminUser._id,
+          approvedAt: now,
         },
       },
-      opts
+      { new: true, ...(session ? { session } : {}) }
+    );
+
+    if (!claimedTx) {
+      if (allowAlreadyProcessed) {
+        return null;
+      }
+      throw new AppError('Eco-Points transaction has already been processed', 409);
+    }
+
+    const updatedUser = await User.findOneAndUpdate(
+      { _id: claimedTx.citizenId },
+      {
+        $inc: {
+          ecoPointsBalance: claimedTx.points,
+          totalPointsEarned: claimedTx.points,
+          totalWeightRecycled: verifiedWeight,
+          totalCo2Saved: co2Saved,
+        },
+      },
+      { new: true, ...(session ? { session } : {}) }
     );
 
     if (!updatedUser) {
       throw new AppError('Citizen account not found', 404);
     }
 
-    const createOpts = session ? { session } : undefined;
-    const [tx] = await RewardTransaction.create(
-      [
-        {
-          citizenId,
-          pickupId,
-          transactionType: 'earn',
-          points: metrics.pointsAwarded,
-          balanceAfter: updatedUser.ecoPointsBalance,
-          description: `Verified ${Number(verifiedWeight).toFixed(2)} kg ${category} (${requestCode})`,
-        },
-      ],
-      createOpts
+    const finalTx = await RewardTransaction.findByIdAndUpdate(
+      claimedTx._id,
+      { $set: { balanceAfter: updatedUser.ecoPointsBalance } },
+      { new: true, ...(session ? { session } : {}) }
     );
 
-    return { tx, balanceAfter: updatedUser.ecoPointsBalance };
+    return {
+      transaction: finalTx || claimedTx,
+      balanceAfter: updatedUser.ecoPointsBalance,
+      co2Saved,
+      requestCode: pickup?.requestCode || '',
+    };
   });
+
+  if (!approvalResult) {
+    return { approved: false, alreadyProcessed: true, transaction: lookup };
+  }
 
   await createNotification({
-    userId: citizenId,
+    userId: lookup.citizenId,
     title: 'Eco-Points Credited',
-    message: `You earned +${metrics.pointsAwarded} Eco-Points and saved ${metrics.co2Saved.toFixed(
-      2
-    )} kg CO2e for pickup ${requestCode}.`,
+    message: approvalResult.requestCode
+      ? `You earned +${lookup.points} Eco-Points and saved ${approvalResult.co2Saved.toFixed(
+          2
+        )} kg CO2e for pickup ${approvalResult.requestCode}.`
+      : `Your Eco-Points reward (+${lookup.points} pts) was approved and credited to your wallet.`,
     type: 'reward',
-    relatedPickupId: pickupId,
-  });
+    relatedPickupId: lookup.pickupId || null,
+  }).catch(() => {});
 
   return {
-    ...metrics,
-    transaction: transactionRecord.tx,
-    balanceAfter: transactionRecord.balanceAfter,
+    approved: true,
+    alreadyProcessed: false,
+    transaction: approvalResult.transaction,
+    balanceAfter: approvalResult.balanceAfter,
+    pointsAwarded: lookup.points,
+    co2Saved: approvalResult.co2Saved,
   };
+}
+
+/**
+ * Admin rejection of a pending Eco-Points earn transaction.
+ */
+async function rejectRewardTransaction({ transactionId, adminUser, reason = '' }) {
+  const tx = await RewardTransaction.findById(transactionId);
+  if (!tx) {
+    throw new AppError('Reward transaction not found', 404);
+  }
+  if (tx.transactionType !== 'earn') {
+    throw new AppError('Only earned Eco-Points transactions can be rejected', 400);
+  }
+  if (tx.approvalStatus !== 'pending') {
+    throw new AppError(`Reward transaction has already been ${tx.approvalStatus}`, 409);
+  }
+
+  const cleanReason = String(reason || 'Rejected during Eco-Points audit').trim();
+  const updated = await RewardTransaction.findOneAndUpdate(
+    { _id: tx._id, approvalStatus: 'pending' },
+    {
+      $set: {
+        approvalStatus: 'rejected',
+        approvedByAdminId: adminUser._id,
+        approvedAt: new Date(),
+        rejectionReason: cleanReason,
+      },
+    },
+    { new: true }
+  );
+
+  if (!updated) {
+    throw new AppError('Reward transaction has already been processed', 409);
+  }
+
+  await createNotification({
+    userId: tx.citizenId,
+    title: 'Reward Transaction Rejected',
+    message: `Your pending reward (${tx.points} Eco-Points) was rejected: ${cleanReason}`,
+    type: 'reward',
+    relatedPickupId: tx.pickupId || null,
+  }).catch(() => {});
+
+  return { transaction: updated };
 }
 
 async function redeemVoucherForCitizen({ citizenId, voucherId, idempotencyKey = null }) {
@@ -184,7 +328,6 @@ async function redeemVoucherForCitizen({ citizenId, voucherId, idempotencyKey = 
     );
 
     if (!updatedUser) {
-      // Roll back stock decrement if running without multi-document transaction
       if (!session) {
         await Voucher.updateOne({ _id: voucherId }, { $inc: { remainingStock: 1 } });
       }
@@ -201,6 +344,7 @@ async function redeemVoucherForCitizen({ citizenId, voucherId, idempotencyKey = 
           transactionType: 'redeem',
           points: -voucher.pointsCost,
           balanceAfter: updatedUser.ecoPointsBalance,
+          approvalStatus: 'approved',
           description: `Redeemed ${voucher.title} (${voucher.partner})`,
           couponCode,
           ...(idempotencyKey ? { idempotencyKey } : {}),
@@ -231,5 +375,7 @@ module.exports = {
   getCategoryConfig,
   calculateRewardMetrics,
   awardPointsForVerifiedPickup,
+  approveRewardTransaction,
+  rejectRewardTransaction,
   redeemVoucherForCitizen,
 };

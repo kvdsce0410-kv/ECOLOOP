@@ -24,7 +24,7 @@ import Modal from '../../components/ui/Modal';
 import { DashboardSkeleton } from '../../components/ui/Skeleton';
 import PickupMapOverview from '../../features/tracking/PickupMapOverview';
 import NotificationsPanel from '../../features/notifications/NotificationsPanel';
-import api from '../../services/api';
+import api, { broadcastSync, subscribeSync } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { getDemoState, saveDemoState } from '../../services/demoStore';
@@ -37,6 +37,26 @@ import {
   formatNumber,
   formatWeight,
 } from '../../utils/formatters';
+
+function buildDirectionsUrl(pickup) {
+  const hasCoords =
+    pickup?.lat !== null &&
+    pickup?.lat !== undefined &&
+    pickup?.lat !== '' &&
+    pickup?.lng !== null &&
+    pickup?.lng !== undefined &&
+    pickup?.lng !== '' &&
+    Number.isFinite(Number(pickup.lat)) &&
+    Number.isFinite(Number(pickup.lng));
+
+  if (hasCoords) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${Number(pickup.lat)},${Number(pickup.lng)}`;
+  }
+  if (pickup?.address) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(pickup.address)}`;
+  }
+  return null;
+}
 
 export default function AgentDashboard() {
   const { user, isDemo } = useAuth();
@@ -97,8 +117,12 @@ export default function AgentDashboard() {
           const myPickups = state.pickups.filter(
             (p) => (p.assignedAgentId?._id || p.assignedAgentId) === user._id
           );
-          const pending = myPickups.filter((p) => p.status === 'Assigned');
-          const completed = myPickups.filter((p) => ['Collected', 'Recycled'].includes(p.status));
+          const pending = myPickups.filter((p) =>
+            ['Assigned', 'Accepted', 'On the Way'].includes(p.status)
+          );
+          const completed = myPickups.filter((p) =>
+            ['Collected', 'Completed', 'Recycled'].includes(p.status)
+          );
           const totalWeight = completed.reduce((acc, p) => acc + Number(p.verifiedWeight || 0), 0);
           const demoAgent = state.users.find((u) => u._id === user._id) || {};
           const myNotifs = state.notifications.filter((n) => n.userId === user._id);
@@ -163,18 +187,71 @@ export default function AgentDashboard() {
 
   useEffect(() => {
     if (isDemo) return undefined;
+    const syncAll = () => void loadData({ silent: true });
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void loadData({ silent: true });
+        syncAll();
       }
-    }, 12000);
-    const onFocus = () => void loadData({ silent: true });
+    }, 5000);
+    const onFocus = () => syncAll();
+    const unsubscribe = subscribeSync(() => syncAll());
     window.addEventListener('focus', onFocus);
     return () => {
       clearInterval(timer);
+      unsubscribe();
       window.removeEventListener('focus', onFocus);
     };
   }, [isDemo, loadData]);
+
+  const [statusUpdatingId, setStatusUpdatingId] = useState(null);
+
+  const handleStatusStep = async (pickup, nextStatus) => {
+    setError('');
+    setActionMessage('');
+    setStatusUpdatingId(pickup._id);
+    try {
+      if (isDemo) {
+        const state = getDemoState();
+        const target = state.pickups.find((p) => p._id === pickup._id);
+        if (target) {
+          const prev = target.status;
+          target.status = nextStatus;
+          target.trackingHistory.push({
+            previousStatus: prev,
+            newStatus: nextStatus,
+            timestamp: new Date().toISOString(),
+            updatedByRole: 'agent',
+            remarks: `Status updated to ${nextStatus}`,
+          });
+          saveDemoState(state);
+        }
+        setActionMessage(
+          t('agent.statusUpdatedMsg', {
+            code: pickup.requestCode,
+            status: nextStatus,
+          })
+        );
+        await loadData({ silent: true });
+        return;
+      }
+
+      await api.patch(`/pickups/${pickup._id}/status`, {
+        status: nextStatus,
+      });
+      broadcastSync('pickup-status-updated');
+      setActionMessage(
+        t('agent.statusUpdatedMsg', {
+          code: pickup.requestCode,
+          status: nextStatus,
+        })
+      );
+      await loadData({ silent: true });
+    } catch (err) {
+      setError(extractErrorMessage(err, t('agent.failedStatusUpdate')));
+    } finally {
+      setStatusUpdatingId(null);
+    }
+  };
 
   const handleAvailabilityChange = async (availability) => {
     if (isDemo) {
@@ -216,7 +293,7 @@ export default function AgentDashboard() {
       if (isDemo) {
         const state = getDemoState();
         const target = state.pickups.find((p) => p._id === verifyTarget._id);
-        if (!target || target.status !== 'Assigned') {
+        if (!target || !['Assigned', 'Accepted', 'On the Way'].includes(target.status)) {
           throw new Error(t('agent.demoNotAssignedErr'));
         }
         const liveRatesMap = Object.fromEntries(rates.map((c) => [c.name, c]));
@@ -291,6 +368,7 @@ export default function AgentDashboard() {
 
       setGeneratedReceipt(res.data?.data?.receipt || null);
       setVerifyTarget(null);
+      broadcastSync('pickup-collected');
       await loadData({ silent: true });
     } catch (err) {
       setVerifyError(extractErrorMessage(err, t('agent.failedVerifyWeight')));
@@ -336,6 +414,7 @@ export default function AgentDashboard() {
       setActionMessage(t('agent.rejectedLiveMsg', { code: rejectTarget.requestCode }));
       setRejectTarget(null);
       setRejectReason('');
+      broadcastSync('pickup-rejected');
       await loadData({ silent: true });
     } catch (err) {
       setRejectError(extractErrorMessage(err, t('agent.failedReject')));
@@ -371,8 +450,12 @@ export default function AgentDashboard() {
     await loadData({ silent: true });
   };
 
-  const pendingPickups = pickups.filter((p) => p.status === 'Assigned');
-  const completedPickups = pickups.filter((p) => ['Collected', 'Recycled'].includes(p.status));
+  const pendingPickups = pickups.filter((p) =>
+    ['Assigned', 'Accepted', 'On the Way', 'Collected'].includes(p.status)
+  );
+  const completedPickups = pickups.filter((p) =>
+    ['Collected', 'Completed', 'Recycled'].includes(p.status)
+  );
 
   return (
     <DashboardLayout
@@ -467,36 +550,90 @@ export default function AgentDashboard() {
                           className="p-4 rounded-xl border border-emerald-100 bg-mint-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                         >
                           <div className="space-y-1 min-w-0">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="font-bold text-slate-900">{p.requestCode}</span>
                               <StatusBadge status={p.status} />
                             </div>
                             <p className="text-xs text-slate-700">
                               <strong>{p.citizenId?.name}</strong> ({p.citizenId?.phone}) •{' '}
-                              {translateCategory(p.wasteCategory)} (~{p.estimatedWeight}{' '}
-                              {t('common.kg')})
+                              {translateCategory(p.verifiedCategory || p.wasteCategory)} (~
+                              {p.verifiedWeight || p.estimatedWeight} {t('common.kg')})
                             </p>
                             <p className="text-xs text-slate-500">
                               {p.address} • {formatDate(p.pickupDate)} ({p.timeSlot})
+                              {buildDirectionsUrl(p) && (
+                                <>
+                                  {' • '}
+                                  <a
+                                    href={buildDirectionsUrl(p)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-emerald-700 underline font-semibold"
+                                  >
+                                    {t('agent.openInMaps')}
+                                  </a>
+                                </>
+                              )}
                             </p>
+                            {p.additionalInstructions && (
+                              <p className="text-[11px] text-slate-500">
+                                {t('agent.instructionsLabel')} {p.additionalInstructions}
+                              </p>
+                            )}
                           </div>
                           <div className="flex flex-wrap gap-2 shrink-0">
-                            <Button size="sm" onClick={() => openVerifyModal(p)}>
-                              <Scale className="h-4 w-4" />
-                              {t('agent.verifyCollect')}
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="danger"
-                              onClick={() => {
-                                setRejectError('');
-                                setRejectTarget(p);
-                                setRejectReason('');
-                              }}
-                            >
-                              <XCircle className="h-4 w-4" />
-                              {t('agent.rejectFlagBtn')}
-                            </Button>
+                            {p.status === 'Assigned' && (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={statusUpdatingId === p._id}
+                                onClick={() => handleStatusStep(p, 'Accepted')}
+                              >
+                                <CheckCircle2 className="h-4 w-4" />
+                                {t('agent.acceptBtn')}
+                              </Button>
+                            )}
+                            {['Assigned', 'Accepted'].includes(p.status) && (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={statusUpdatingId === p._id}
+                                onClick={() => handleStatusStep(p, 'On the Way')}
+                              >
+                                <Truck className="h-4 w-4" />
+                                {t('agent.onTheWayBtn')}
+                              </Button>
+                            )}
+                            {['Assigned', 'Accepted', 'On the Way'].includes(p.status) && (
+                              <>
+                                <Button size="sm" onClick={() => openVerifyModal(p)}>
+                                  <Scale className="h-4 w-4" />
+                                  {t('agent.verifyCollect')}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="danger"
+                                  onClick={() => {
+                                    setRejectError('');
+                                    setRejectTarget(p);
+                                    setRejectReason('');
+                                  }}
+                                >
+                                  <XCircle className="h-4 w-4" />
+                                  {t('agent.rejectFlagBtn')}
+                                </Button>
+                              </>
+                            )}
+                            {p.status === 'Collected' && (
+                              <Button
+                                size="sm"
+                                loading={statusUpdatingId === p._id}
+                                onClick={() => handleStatusStep(p, 'Completed')}
+                              >
+                                <CheckCircle2 className="h-4 w-4" />
+                                {t('agent.markCompletedBtn')}
+                              </Button>
+                            )}
                           </div>
                         </div>
                       ))}
@@ -522,15 +659,21 @@ export default function AgentDashboard() {
                         className="p-4 rounded-2xl border border-emerald-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                       >
                         <div className="space-y-1 text-xs min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm font-bold text-slate-900">
                               {p.requestCode}
                             </span>
                             <StatusBadge status={p.status} />
+                            {p.completionVerifiedByAdmin && (
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                                {t('agent.adminVerifiedBadge')}
+                              </span>
+                            )}
                           </div>
                           <p className="text-slate-700">
                             {t('agent.citizenLabel')} <strong>{p.citizenId?.name}</strong> (
                             {p.citizenId?.phone})
+                            {p.citizenId?.email ? ` • ${p.citizenId.email}` : ''}
                           </p>
                           <p className="text-slate-600">
                             {t('agent.streamLabel')}{' '}
@@ -542,11 +685,49 @@ export default function AgentDashboard() {
                           </p>
                           <p className="text-slate-500">
                             {p.address} • {formatDate(p.pickupDate)} ({p.timeSlot})
+                            {buildDirectionsUrl(p) && (
+                              <>
+                                {' • '}
+                                <a
+                                  href={buildDirectionsUrl(p)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-emerald-700 underline font-semibold"
+                                >
+                                  {t('agent.openInMaps')}
+                                </a>
+                              </>
+                            )}
                           </p>
+                          {p.additionalInstructions && (
+                            <p className="text-[11px] text-slate-500">
+                              {t('agent.instructionsLabel')} {p.additionalInstructions}
+                            </p>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap gap-2 shrink-0">
-                          {p.status === 'Assigned' ? (
+                          {p.status === 'Assigned' && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              loading={statusUpdatingId === p._id}
+                              onClick={() => handleStatusStep(p, 'Accepted')}
+                            >
+                              {t('agent.acceptBtn')}
+                            </Button>
+                          )}
+                          {['Assigned', 'Accepted'].includes(p.status) && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              loading={statusUpdatingId === p._id}
+                              onClick={() => handleStatusStep(p, 'On the Way')}
+                            >
+                              {t('agent.onTheWayBtn')}
+                            </Button>
+                          )}
+                          {['Assigned', 'Accepted', 'On the Way'].includes(p.status) && (
                             <>
                               <Button size="sm" onClick={() => openVerifyModal(p)}>
                                 {t('agent.verifyWaste')}
@@ -563,7 +744,17 @@ export default function AgentDashboard() {
                                 {t('agent.rejectFlagBtn')}
                               </Button>
                             </>
-                          ) : p.receipt?.receiptId ? (
+                          )}
+                          {p.status === 'Collected' && (
+                            <Button
+                              size="sm"
+                              loading={statusUpdatingId === p._id}
+                              onClick={() => handleStatusStep(p, 'Completed')}
+                            >
+                              {t('agent.markCompletedBtn')}
+                            </Button>
+                          )}
+                          {p.receipt?.receiptId && (
                             <Button
                               size="sm"
                               variant="secondary"
@@ -584,7 +775,7 @@ export default function AgentDashboard() {
                               <Receipt className="h-4 w-4" />
                               {t('agent.viewReceipt')}
                             </Button>
-                          ) : null}
+                          )}
                         </div>
                       </div>
                     ))}
@@ -643,38 +834,80 @@ export default function AgentDashboard() {
                   {completedPickups.length === 0 ? (
                     <EmptyState icon={History} title={t('agent.noCompletedTitle')} />
                   ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full min-w-[580px] text-sm text-left">
-                        <thead>
-                          <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                            <th className="py-2 pr-4">{t('agent.receiptCol')}</th>
-                            <th className="py-2 pr-4">{t('agent.requestCol')}</th>
-                            <th className="py-2 pr-4">{t('agent.citizenCol')}</th>
-                            <th className="py-2 pr-4">{t('common.category')}</th>
-                            <th className="py-2 pr-4">{t('citizen.verifiedWeightCol')}</th>
-                            <th className="py-2">{t('common.status')}</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {completedPickups.map((p) => (
-                            <tr key={p._id}>
-                              <td className="py-2.5 pr-4 font-mono text-xs">
-                                {p.receipt?.receiptId || '—'}
-                              </td>
-                              <td className="py-2.5 pr-4 font-semibold">{p.requestCode}</td>
-                              <td className="py-2.5 pr-4">{p.citizenId?.name}</td>
-                              <td className="py-2.5 pr-4">
-                                {translateCategory(p.verifiedCategory || p.wasteCategory)}
-                              </td>
-                              <td className="py-2.5 pr-4">{formatWeight(p.verifiedWeight)}</td>
-                              <td className="py-2.5">
-                                <StatusBadge status={p.status} />
-                              </td>
+                    <>
+                      <div className="md:hidden space-y-3">
+                        {completedPickups.map((p) => (
+                          <div
+                            key={p._id}
+                            className="p-3.5 rounded-xl border border-emerald-100 bg-mint-50/40 space-y-2 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-slate-900">{p.requestCode}</span>
+                              <StatusBadge status={p.status} />
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <span className="text-slate-400 block">{t('agent.receiptCol')}</span>
+                                <span className="font-mono text-slate-800">
+                                  {p.receipt?.receiptId || '—'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-slate-400 block">{t('agent.citizenCol')}</span>
+                                <strong className="text-slate-800">{p.citizenId?.name}</strong>
+                              </div>
+                              <div>
+                                <span className="text-slate-400 block">{t('common.category')}</span>
+                                <strong className="text-slate-800">
+                                  {translateCategory(p.verifiedCategory || p.wasteCategory)}
+                                </strong>
+                              </div>
+                              <div>
+                                <span className="text-slate-400 block">
+                                  {t('citizen.verifiedWeightCol')}
+                                </span>
+                                <strong className="text-slate-800">
+                                  {formatWeight(p.verifiedWeight)}
+                                </strong>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="hidden md:block overflow-x-auto">
+                        <table className="w-full min-w-[580px] text-sm text-left">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                              <th className="py-2 pr-4">{t('agent.receiptCol')}</th>
+                              <th className="py-2 pr-4">{t('agent.requestCol')}</th>
+                              <th className="py-2 pr-4">{t('agent.citizenCol')}</th>
+                              <th className="py-2 pr-4">{t('common.category')}</th>
+                              <th className="py-2 pr-4">{t('citizen.verifiedWeightCol')}</th>
+                              <th className="py-2">{t('common.status')}</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {completedPickups.map((p) => (
+                              <tr key={p._id}>
+                                <td className="py-2.5 pr-4 font-mono text-xs">
+                                  {p.receipt?.receiptId || '—'}
+                                </td>
+                                <td className="py-2.5 pr-4 font-semibold">{p.requestCode}</td>
+                                <td className="py-2.5 pr-4">{p.citizenId?.name}</td>
+                                <td className="py-2.5 pr-4">
+                                  {translateCategory(p.verifiedCategory || p.wasteCategory)}
+                                </td>
+                                <td className="py-2.5 pr-4">{formatWeight(p.verifiedWeight)}</td>
+                                <td className="py-2.5">
+                                  <StatusBadge status={p.status} />
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
                   )}
                 </Card>
               </div>
@@ -711,6 +944,19 @@ export default function AgentDashboard() {
               </p>
               <p>
                 <strong>{t('agent.addressLabel')}</strong> {verifyTarget.address}
+                {buildDirectionsUrl(verifyTarget) && (
+                  <>
+                    {' '}
+                    <a
+                      href={buildDirectionsUrl(verifyTarget)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-emerald-700 underline font-semibold"
+                    >
+                      ({t('agent.openInMaps')})
+                    </a>
+                  </>
+                )}
               </p>
               <p>
                 <strong>{t('agent.citizenEstimate')}</strong>{' '}

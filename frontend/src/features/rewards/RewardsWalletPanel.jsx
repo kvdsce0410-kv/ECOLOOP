@@ -15,19 +15,19 @@ export default function RewardsWalletPanel({
   rates = WASTE_CATEGORIES,
   onRedeem,
 }) {
-  const { t, translateCategory } = useLanguage();
+  const { t, translateCategory, localizeVoucher, localizeTransactionDescription } = useLanguage();
   const [redeemingId, setRedeemingId] = useState(null);
   const [redeemFeedback, setRedeemFeedback] = useState(null);
   const [redeemError, setRedeemError] = useState('');
 
-  const handleRedeem = async (voucher) => {
+  const handleRedeem = async (voucher, localizedTitle) => {
     setRedeemError('');
     setRedeemFeedback(null);
     setRedeemingId(voucher._id);
     try {
       const res = await onRedeem(voucher);
       setRedeemFeedback({
-        title: voucher.title,
+        title: localizedTitle || voucher.title,
         couponCode: res.couponCode,
       });
     } catch (err) {
@@ -51,6 +51,11 @@ export default function RewardsWalletPanel({
           <p className="text-xs text-emerald-100/80 mt-2">
             {t('wallet.totalEarned', { count: formatNumber(wallet.totalPointsEarned) })}
           </p>
+          {Number(wallet.pendingPoints || 0) > 0 && (
+            <p className="text-xs text-amber-200 font-semibold mt-1">
+              {t('wallet.pendingApprovalNote', { count: formatNumber(wallet.pendingPoints) })}
+            </p>
+          )}
         </Card>
 
         <Card>
@@ -89,7 +94,7 @@ export default function RewardsWalletPanel({
                 className="p-3 rounded-xl border border-emerald-100 bg-mint-50/60 text-center"
               >
                 <span
-                  className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${
+                  className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full border ${
                     meta.bgClass || ''
                   }`}
                 >
@@ -133,6 +138,7 @@ export default function RewardsWalletPanel({
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {vouchers.map((v) => {
+              const lv = localizeVoucher(v);
               const canAfford = Number(wallet.ecoPointsBalance || 0) >= v.pointsCost;
               const inStock = Number(v.remainingStock || 0) > 0;
               return (
@@ -140,26 +146,26 @@ export default function RewardsWalletPanel({
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        {v.discountLabel}
+                        {lv.discountLabel}
                       </span>
                       <span className="text-xs text-slate-500">
                         {t('wallet.leftSuffix', { count: v.remainingStock })}
                       </span>
                     </div>
-                    <h4 className="text-base font-bold text-slate-900">{v.title}</h4>
-                    <p className="text-xs font-medium text-forest-700">{v.partner}</p>
-                    <p className="text-xs text-slate-600 mt-2">{v.description}</p>
+                    <h4 className="text-base font-bold text-slate-900">{lv.title}</h4>
+                    <p className="text-xs font-medium text-forest-700">{lv.partner}</p>
+                    <p className="text-xs text-slate-600 mt-2">{lv.description}</p>
                   </div>
 
                   <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between gap-2">
                     <span className="text-sm font-bold text-forest-800">
-                      {v.pointsCost} {t('common.pts')}
+                      {formatNumber(v.pointsCost)} {t('common.pts')}
                     </span>
                     <Button
                       size="sm"
                       disabled={!canAfford || !inStock}
                       loading={redeemingId === v._id}
-                      onClick={() => handleRedeem(v)}
+                      onClick={() => handleRedeem(v, lv.title)}
                     >
                       {!inStock
                         ? t('wallet.outOfStock')
@@ -189,54 +195,148 @@ export default function RewardsWalletPanel({
             description={t('wallet.noTxDesc')}
           />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[600px] text-sm text-left">
-              <thead>
-                <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                  <th className="py-2.5 pr-4">{t('common.date')}</th>
-                  <th className="py-2.5 pr-4">{t('wallet.colType')}</th>
-                  <th className="py-2.5 pr-4">{t('wallet.colDesc')}</th>
-                  <th className="py-2.5 pr-4">{t('wallet.colCoupon')}</th>
-                  <th className="py-2.5 pr-4 text-right">{t('wallet.colPoints')}</th>
-                  <th className="py-2.5 text-right">{t('wallet.colBalance')}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {transactions.map((tx) => (
-                  <tr key={tx._id}>
-                    <td className="py-3 pr-4 text-xs text-slate-500 whitespace-nowrap">
-                      {formatDateTime(tx.createdAt)}
-                    </td>
-                    <td className="py-3 pr-4">
+          <>
+            <div className="md:hidden space-y-3">
+              {transactions.map((tx) => {
+                const approval = tx.approvalStatus || 'approved';
+                return (
+                  <div
+                    key={tx._id}
+                    className="p-3.5 rounded-xl border border-emerald-100 bg-mint-50/40 space-y-2 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+                            tx.transactionType === 'earn'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          {tx.transactionType === 'earn' ? t('wallet.earned') : t('wallet.redeemed')}
+                        </span>
+                        {tx.transactionType === 'earn' && (
+                          <span
+                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                              approval === 'pending'
+                                ? 'bg-amber-100 text-amber-800'
+                                : approval === 'rejected'
+                                ? 'bg-rose-100 text-rose-700'
+                                : 'bg-emerald-100 text-emerald-800'
+                            }`}
+                          >
+                            {approval === 'pending'
+                              ? t('wallet.approvalPending')
+                              : approval === 'rejected'
+                              ? t('wallet.approvalRejected')
+                              : t('wallet.approvalApproved')}
+                          </span>
+                        )}
+                      </div>
                       <span
-                        className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                          tx.transactionType === 'earn'
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-amber-50 text-amber-700'
+                        className={`font-bold text-sm ${
+                          tx.points >= 0 ? 'text-emerald-700' : 'text-rose-600'
                         }`}
                       >
-                        {tx.transactionType === 'earn' ? t('wallet.earned') : t('wallet.redeemed')}
+                        {tx.points >= 0 ? `+${tx.points}` : tx.points} {t('common.pts')}
                       </span>
-                    </td>
-                    <td className="py-3 pr-4 text-slate-700">{tx.description}</td>
-                    <td className="py-3 pr-4 font-mono text-xs text-forest-800">
-                      {tx.couponCode || '—'}
-                    </td>
-                    <td
-                      className={`py-3 pr-4 text-right font-bold ${
-                        tx.points >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                      }`}
-                    >
-                      {tx.points >= 0 ? `+${tx.points}` : tx.points}
-                    </td>
-                    <td className="py-3 text-right font-semibold text-slate-800">
-                      {formatNumber(tx.balanceAfter)}
-                    </td>
+                    </div>
+                    <p className="text-slate-800 font-medium">
+                      {localizeTransactionDescription(tx.description)}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span>{formatDateTime(tx.createdAt)}</span>
+                      <span>
+                        {t('wallet.colBalance')}:{' '}
+                        <strong className="text-slate-800">{formatNumber(tx.balanceAfter)}</strong>
+                      </span>
+                    </div>
+                    {tx.couponCode && (
+                      <p className="font-mono text-xs text-forest-800 bg-white px-2.5 py-1 rounded border border-emerald-200 inline-block">
+                        {t('wallet.colCoupon')}: {tx.couponCode}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full min-w-[640px] text-sm text-left">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                    <th className="py-2.5 pr-4">{t('common.date')}</th>
+                    <th className="py-2.5 pr-4">{t('wallet.colType')}</th>
+                    <th className="py-2.5 pr-4">{t('wallet.colDesc')}</th>
+                    <th className="py-2.5 pr-4">{t('common.status')}</th>
+                    <th className="py-2.5 pr-4">{t('wallet.colCoupon')}</th>
+                    <th className="py-2.5 pr-4 text-right">{t('wallet.colPoints')}</th>
+                    <th className="py-2.5 text-right">{t('wallet.colBalance')}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {transactions.map((tx) => {
+                    const approval = tx.approvalStatus || 'approved';
+                    return (
+                      <tr key={tx._id}>
+                        <td className="py-3 pr-4 text-xs text-slate-500 whitespace-nowrap">
+                          {formatDateTime(tx.createdAt)}
+                        </td>
+                        <td className="py-3 pr-4">
+                          <span
+                            className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+                              tx.transactionType === 'earn'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-amber-50 text-amber-700'
+                            }`}
+                          >
+                            {tx.transactionType === 'earn' ? t('wallet.earned') : t('wallet.redeemed')}
+                          </span>
+                        </td>
+                        <td className="py-3 pr-4 text-slate-700">
+                          {localizeTransactionDescription(tx.description)}
+                        </td>
+                        <td className="py-3 pr-4">
+                          {tx.transactionType === 'earn' ? (
+                            <span
+                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${
+                                approval === 'pending'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : approval === 'rejected'
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : 'bg-emerald-100 text-emerald-800'
+                              }`}
+                            >
+                              {approval === 'pending'
+                                ? t('wallet.approvalPending')
+                                : approval === 'rejected'
+                                ? t('wallet.approvalRejected')
+                                : t('wallet.approvalApproved')}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 pr-4 font-mono text-xs text-forest-800">
+                          {tx.couponCode || '—'}
+                        </td>
+                        <td
+                          className={`py-3 pr-4 text-right font-bold ${
+                            tx.points >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                        >
+                          {tx.points >= 0 ? `+${tx.points}` : tx.points}
+                        </td>
+                        <td className="py-3 text-right font-semibold text-slate-800">
+                          {formatNumber(tx.balanceAfter)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </Card>
     </div>

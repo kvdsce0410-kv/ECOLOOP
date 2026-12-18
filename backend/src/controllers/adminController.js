@@ -10,7 +10,12 @@ const { PICKUP_STATUS } = require('../config/constants');
 const { AppError } = require('../middleware/errorHandler');
 const { sendSuccess } = require('../utils/apiResponse');
 const pickupService = require('../services/pickupService');
+const rewardService = require('../services/rewardService');
 const { getAdminAnalytics } = require('../services/analyticsService');
+
+function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 async function getDashboard(req, res, next) {
   try {
@@ -20,6 +25,8 @@ async function getDashboard(req, res, next) {
       totalPickups,
       pendingPickups,
       completedPickups,
+      awaitingCompletionVerification,
+      pendingRewardApprovals,
       totalsAgg,
       pointsAgg,
       unreadNotifications,
@@ -29,16 +36,29 @@ async function getDashboard(req, res, next) {
       PickupRequest.countDocuments(),
       PickupRequest.countDocuments({
         status: {
-          $in: [PICKUP_STATUS.REQUESTED, PICKUP_STATUS.ACCEPTED, PICKUP_STATUS.ASSIGNED],
+          $in: [
+            PICKUP_STATUS.REQUESTED,
+            PICKUP_STATUS.ACCEPTED,
+            PICKUP_STATUS.ASSIGNED,
+            PICKUP_STATUS.ON_THE_WAY,
+          ],
         },
       }),
       PickupRequest.countDocuments({
-        status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.RECYCLED] },
+        status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.COMPLETED, PICKUP_STATUS.RECYCLED] },
+      }),
+      PickupRequest.countDocuments({
+        status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.COMPLETED] },
+        completionVerifiedByAdmin: false,
+      }),
+      RewardTransaction.countDocuments({
+        transactionType: 'earn',
+        approvalStatus: 'pending',
       }),
       PickupRequest.aggregate([
         {
           $match: {
-            status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.RECYCLED] },
+            status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.COMPLETED, PICKUP_STATUS.RECYCLED] },
           },
         },
         {
@@ -50,7 +70,12 @@ async function getDashboard(req, res, next) {
         },
       ]),
       RewardTransaction.aggregate([
-        { $match: { transactionType: 'earn' } },
+        {
+          $match: {
+            transactionType: 'earn',
+            approvalStatus: { $nin: ['pending', 'rejected'] },
+          },
+        },
         { $group: { _id: null, totalEcoPointsDistributed: { $sum: '$points' } } },
       ]),
       req.user?._id
@@ -67,6 +92,8 @@ async function getDashboard(req, res, next) {
           totalPickups,
           pendingPickups,
           completedPickups,
+          awaitingCompletionVerification,
+          pendingRewardApprovals,
           totalRecycledWeight: Number((totalsAgg[0]?.totalRecycledWeight || 0).toFixed(2)),
           totalCo2Saved: Number((totalsAgg[0]?.totalCo2Saved || 0).toFixed(2)),
           totalEcoPointsDistributed: pointsAgg[0]?.totalEcoPointsDistributed || 0,
@@ -89,7 +116,7 @@ async function getUsers(req, res, next) {
     if (req.query.role) filter.role = req.query.role;
     if (req.query.status) filter.accountStatus = req.query.status;
     if (req.query.search) {
-      const regex = new RegExp(req.query.search.trim(), 'i');
+      const regex = new RegExp(escapeRegex(req.query.search.trim()), 'i');
       filter.$or = [{ name: regex }, { email: regex }, { phone: regex }];
     }
 
@@ -112,9 +139,9 @@ async function updateUser(req, res, next) {
   try {
     const { name, phone, address, accountStatus } = req.body;
     const updates = {};
-    if (name !== undefined) updates.name = name;
-    if (phone !== undefined) updates.phone = phone;
-    if (address !== undefined) updates.address = address;
+    if (name !== undefined) updates.name = String(name).trim();
+    if (phone !== undefined) updates.phone = String(phone).trim();
+    if (address !== undefined) updates.address = String(address).trim();
     if (accountStatus !== undefined) {
       if (!['active', 'inactive'].includes(accountStatus)) {
         return next(new AppError('Invalid accountStatus value', 400));
@@ -242,6 +269,90 @@ async function getReports(_req, res, next) {
   }
 }
 
+async function verifyPickupCompletion(req, res, next) {
+  try {
+    const result = await pickupService.verifyPickupCompletion({
+      pickupId: req.params.id,
+      adminUser: req.user,
+      remarks: req.body.remarks,
+    });
+
+    return sendSuccess(res, {
+      message: 'Pickup completion verified and Eco-Points approved',
+      data: result,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function getRewards(req, res, next) {
+  try {
+    const page = Math.max(1, Number(req.query.page || 1));
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit || 50)));
+    const skip = (page - 1) * limit;
+
+    const filter = { transactionType: 'earn' };
+    if (req.query.approvalStatus) {
+      filter.approvalStatus = req.query.approvalStatus;
+    }
+
+    const [transactions, total, pendingCount] = await Promise.all([
+      RewardTransaction.find(filter)
+        .populate('citizenId', 'name email phone ecoPointsBalance')
+        .populate('pickupId', 'requestCode wasteCategory verifiedCategory verifiedWeight status completionVerifiedByAdmin')
+        .populate('approvedByAdminId', 'name email')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit),
+      RewardTransaction.countDocuments(filter),
+      RewardTransaction.countDocuments({ transactionType: 'earn', approvalStatus: 'pending' }),
+    ]);
+
+    return sendSuccess(res, {
+      message: 'Eco-Points transactions retrieved',
+      data: { transactions, pendingCount },
+      meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function approveReward(req, res, next) {
+  try {
+    const result = await rewardService.approveRewardTransaction({
+      transactionId: req.params.id,
+      adminUser: req.user,
+      allowAlreadyProcessed: false,
+    });
+
+    return sendSuccess(res, {
+      message: 'Eco-Points transaction approved and credited to citizen wallet',
+      data: result,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function rejectReward(req, res, next) {
+  try {
+    const result = await rewardService.rejectRewardTransaction({
+      transactionId: req.params.id,
+      adminUser: req.user,
+      reason: req.body.reason,
+    });
+
+    return sendSuccess(res, {
+      message: 'Eco-Points transaction rejected',
+      data: result,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function recordIntake(req, res, next) {
   try {
     const { pickupId, facilityName, batchNumber, acceptedCategory, acceptedWeight, rejectedWeight, notes } =
@@ -332,6 +443,10 @@ module.exports = {
   createAgent,
   getAnalytics,
   getReports,
+  verifyPickupCompletion,
+  getRewards,
+  approveReward,
+  rejectReward,
   recordIntake,
   getIntakes,
   getCategories,

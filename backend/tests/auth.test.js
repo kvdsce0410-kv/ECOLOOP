@@ -20,6 +20,39 @@ describe('Authentication & Authorization Workflows', () => {
     expect(res.body.data.token).toBeTruthy();
     expect(res.body.data.user.role).toBe('citizen');
     expect(res.body.data.user.passwordHash).toBeUndefined();
+    expect(res.body.data.user.lat).toBeNull();
+    expect(res.body.data.user.lng).toBeNull();
+  });
+
+  test('persists geocoded lat, lng, and placeId on registration and citizen profile update', async () => {
+    const reg = await request(app)
+      .post('/api/auth/register')
+      .send({
+        ...citizenPayload,
+        email: 'geocoded@test.ecoloop',
+        address: '100 Feet Rd, Indiranagar, Bengaluru, Karnataka 560038, India',
+        lat: 12.9784,
+        lng: 77.6408,
+        placeId: 'ChIJ_ecoloop_test_place',
+      });
+    expect(reg.status).toBe(201);
+    expect(reg.body.data.user.lat).toBeCloseTo(12.9784, 4);
+    expect(reg.body.data.user.lng).toBeCloseTo(77.6408, 4);
+    expect(reg.body.data.user.placeId).toBe('ChIJ_ecoloop_test_place');
+
+    const updateRes = await request(app)
+      .put('/api/citizens/profile')
+      .set('Authorization', `Bearer ${reg.body.data.token}`)
+      .send({
+        address: 'MG Road, Bengaluru, Karnataka 560001, India',
+        lat: 12.9756,
+        lng: 77.6066,
+        placeId: 'ChIJ_ecoloop_updated_place',
+      });
+    expect(updateRes.status).toBe(200);
+    expect(updateRes.body.data.user.lat).toBeCloseTo(12.9756, 4);
+    expect(updateRes.body.data.user.lng).toBeCloseTo(77.6066, 4);
+    expect(updateRes.body.data.user.placeId).toBe('ChIJ_ecoloop_updated_place');
   });
 
   test('allows registration as admin when role is admin', async () => {

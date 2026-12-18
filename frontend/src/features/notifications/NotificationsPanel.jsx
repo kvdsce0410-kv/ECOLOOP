@@ -6,7 +6,7 @@ import { useLanguage } from '../../context/LanguageContext';
 import { formatDateTime } from '../../utils/formatters';
 
 export default function NotificationsPanel({ notifications = [], onMarkRead, onMarkAllRead }) {
-  const { t } = useLanguage();
+  const { t, localizeNotification } = useLanguage();
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
@@ -34,32 +34,35 @@ export default function NotificationsPanel({ notifications = [], onMarkRead, onM
         />
       ) : (
         <div className="space-y-2.5">
-          {notifications.map((n) => (
-            <div
-              key={n._id}
-              className={`p-3.5 rounded-xl border transition-colors ${
-                n.read ? 'bg-white border-slate-100' : 'bg-mint-50 border-emerald-200'
-              }`}
-            >
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-3">
-                <div className="space-y-0.5 min-w-0">
-                  <p className="text-sm font-semibold text-slate-900">{n.title}</p>
-                  <p className="text-xs text-slate-600">{n.message}</p>
-                  <p className="text-[11px] text-slate-400">{formatDateTime(n.createdAt)}</p>
+          {notifications.map((n) => {
+            const localized = localizeNotification(n);
+            return (
+              <div
+                key={n._id}
+                className={`p-3.5 rounded-xl border transition-colors ${
+                  n.read ? 'bg-white border-slate-100' : 'bg-mint-50 border-emerald-200'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="text-sm font-semibold text-slate-900">{localized.title}</p>
+                    <p className="text-xs text-slate-600">{localized.message}</p>
+                    <p className="text-[11px] text-slate-400">{formatDateTime(n.createdAt)}</p>
+                  </div>
+                  {!n.read && onMarkRead && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="self-start shrink-0"
+                      onClick={() => onMarkRead(n._id)}
+                    >
+                      {t('notifications.markRead')}
+                    </Button>
+                  )}
                 </div>
-                {!n.read && onMarkRead && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="self-start shrink-0"
-                    onClick={() => onMarkRead(n._id)}
-                  >
-                    {t('notifications.markRead')}
-                  </Button>
-                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </Card>

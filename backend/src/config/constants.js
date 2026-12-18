@@ -6,11 +6,11 @@ const DEFAULT_WASTE_CATEGORIES = [
     pointsPerKg: 40,
     carbonFactorPerKg: 1.5,
     acknowledgement:
-      'Great! We detected Plastic Waste in your image. This material can be recycled. Clean the container and place it in the designated recycling bin.',
+      'Great! We detected Plastic Waste in your image. Clean the container and place it in the designated dry waste segregation bin.',
     recyclingInstructions:
-      'Clean the plastic container, remove unnecessary contents, and place recyclable plastics in the designated recycling bin.',
+      'Clean the plastic container, remove unnecessary contents, and place sorted plastics in the designated dry waste bin.',
     disposalRecommendations:
-      'Keep rigid bottles, jugs, and clean containers dry and loose in your recyclable stream. Avoid mixing greasy bags or multi-layer pouches.',
+      'Keep rigid bottles, jugs, and clean containers dry and loose in your sorted waste stream. Avoid mixing greasy bags or multi-layer pouches.',
     preparationTips: [
       'Check resin codes 1, 2, and 5',
       'Avoid greasy or food-soiled wrappers',
@@ -24,11 +24,11 @@ const DEFAULT_WASTE_CATEGORIES = [
     pointsPerKg: 20,
     carbonFactorPerKg: 0.9,
     acknowledgement:
-      'Successfully identified Paper Waste! Keep it dry and separate it from other waste materials before recycling.',
+      'Successfully identified Paper Waste! Keep it dry and separate it from wet waste before collection.',
     recyclingInstructions:
       'Flatten corrugated cardboard boxes and bundle clean, dry paper separately from wet or food-soiled waste.',
     disposalRecommendations:
-      'Keep paper and cardboard away from liquids and food oil so fibers remain recyclable at the sorting facility.',
+      'Keep paper and cardboard away from liquids and food oil so fibers remain suitable for sorted waste processing.',
     preparationTips: [
       'Remove plastic tape and staples when possible',
       'Keep paper completely dry',
@@ -42,11 +42,11 @@ const DEFAULT_WASTE_CATEGORIES = [
     pointsPerKg: 60,
     carbonFactorPerKg: 4.0,
     acknowledgement:
-      'Metal Waste Detected! This material may be recyclable. Separate metal containers and prepare them according to local recycling guidelines.',
+      'Metal Waste Detected! Separate metal containers cleanly and prepare them according to local waste segregation guidelines.',
     recyclingInstructions:
       'Rinse metal cans and flatten aluminum cans to save pickup volume. Handle any sharp lid edges carefully.',
     disposalRecommendations:
-      'Place clean aluminum and steel cans with dry recyclables. Keep pressurized cylinders or paint tins separate.',
+      'Place clean aluminum and steel cans with sorted dry waste. Keep pressurized cylinders or paint tins separate.',
     preparationTips: [
       'Rinse food tins cleanly',
       'Separate aerosol cans only if empty',
@@ -60,7 +60,7 @@ const DEFAULT_WASTE_CATEGORIES = [
     pointsPerKg: 25,
     carbonFactorPerKg: 0.3,
     acknowledgement:
-      'Glass Waste Detected! Separate glass items carefully and follow your local glass recycling guidelines.',
+      'Glass Waste Detected! Separate glass items carefully and follow your local glass waste disposal guidelines.',
     recyclingInstructions:
       'Rinse glass jars and bottles, remove metal or plastic lids, and pack safely so glass does not shatter in transit.',
     disposalRecommendations:
@@ -100,9 +100,9 @@ const DEFAULT_WASTE_CATEGORIES = [
     recyclingInstructions:
       'Inspect the item for composite plastics, batteries, textiles, or special components before scheduling collection or municipal drop-off.',
     disposalRecommendations:
-      'Do not place mixed, contaminated, electronic, or non-curbside materials into standard dry recycling bins without checking local facility rules.',
+      'Do not place mixed, contaminated, electronic, or non-curbside materials into standard dry waste segregation bins without checking local facility rules.',
     preparationTips: [
-      'Separate any clean recyclable plastic, paper, glass, or metal parts if possible',
+      'Separate any clean sorted plastic, paper, glass, or metal parts if possible',
       'Keep batteries or small electronics out of general household bins',
       'Follow local municipal special-waste or drop-off guidelines',
     ],
@@ -118,7 +118,7 @@ const DEFAULT_WASTE_CATEGORIES = [
     recyclingInstructions:
       'Wipe personal data from storage devices and pack batteries safely with terminals taped before certified handover.',
     disposalRecommendations:
-      'Route electronics and batteries strictly through authorized e-waste recyclers — never place them in general trash.',
+      'Route electronics and batteries strictly through authorized e-waste disposal centers — never place them in general trash.',
     preparationTips: [
       'Never crush lithium-ion batteries',
       'Bundle cables together',
@@ -139,7 +139,9 @@ const PICKUP_STATUS = {
   REQUESTED: 'Requested',
   ACCEPTED: 'Accepted',
   ASSIGNED: 'Assigned',
+  ON_THE_WAY: 'On the Way',
   COLLECTED: 'Collected',
+  COMPLETED: 'Completed',
   RECYCLED: 'Recycled',
   REJECTED: 'Rejected',
 };
@@ -150,9 +152,27 @@ const VALID_STATUS_TRANSITIONS = {
     PICKUP_STATUS.ASSIGNED,
     PICKUP_STATUS.REJECTED,
   ],
-  [PICKUP_STATUS.ACCEPTED]: [PICKUP_STATUS.ASSIGNED, PICKUP_STATUS.REJECTED],
-  [PICKUP_STATUS.ASSIGNED]: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.REJECTED],
-  [PICKUP_STATUS.COLLECTED]: [PICKUP_STATUS.RECYCLED],
+  [PICKUP_STATUS.ACCEPTED]: [
+    PICKUP_STATUS.ASSIGNED,
+    PICKUP_STATUS.ON_THE_WAY,
+    PICKUP_STATUS.COLLECTED,
+    PICKUP_STATUS.COMPLETED,
+    PICKUP_STATUS.REJECTED,
+  ],
+  [PICKUP_STATUS.ASSIGNED]: [
+    PICKUP_STATUS.ACCEPTED,
+    PICKUP_STATUS.ON_THE_WAY,
+    PICKUP_STATUS.COLLECTED,
+    PICKUP_STATUS.COMPLETED,
+    PICKUP_STATUS.REJECTED,
+  ],
+  [PICKUP_STATUS.ON_THE_WAY]: [
+    PICKUP_STATUS.COLLECTED,
+    PICKUP_STATUS.COMPLETED,
+    PICKUP_STATUS.REJECTED,
+  ],
+  [PICKUP_STATUS.COLLECTED]: [PICKUP_STATUS.COMPLETED, PICKUP_STATUS.RECYCLED],
+  [PICKUP_STATUS.COMPLETED]: [PICKUP_STATUS.RECYCLED],
   [PICKUP_STATUS.RECYCLED]: [],
   [PICKUP_STATUS.REJECTED]: [],
 };

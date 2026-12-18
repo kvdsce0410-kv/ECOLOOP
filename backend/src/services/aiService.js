@@ -41,8 +41,8 @@ function buildCategoryEnrichment(categoryName, dbCategory, detectedCategories = 
     instructionSteps.push(
       `Separate ${validDetected.join(', ')} materials into distinct streams before disposal.`
     );
-    instructionSteps.push('Keep recyclable materials clean and dry.');
-    instructionSteps.push('Place each material in its designated recycling bin.');
+    instructionSteps.push('Keep segregated materials clean and dry.');
+    instructionSteps.push('Place each material in its designated waste disposal bin.');
   }
 
   if (baseInstructions) {
@@ -65,7 +65,7 @@ function buildCategoryEnrichment(categoryName, dbCategory, detectedCategories = 
 
   const acknowledgement = isMixed
     ? `We detected mixed ${
-        hasAnyRecyclable ? 'recyclable ' : ''
+        hasAnyRecyclable ? 'segregated ' : ''
       }waste in your image, including visible ${validDetected.join(' and ').toLowerCase()} materials.`
     : defaultMeta?.acknowledgement ||
       `We detected ${categoryName} Waste in your image. Please follow local sorting guidelines.`;
@@ -73,13 +73,13 @@ function buildCategoryEnrichment(categoryName, dbCategory, detectedCategories = 
   const simpleDescription = isMixed
     ? `This image contains mixed waste items including ${validDetected.join(' and ').toLowerCase()} materials.`
     : categoryName === 'Plastic'
-    ? 'Clean plastic packaging, bottle, or rigid plastic container suitable for recycling when rinsed and dried.'
+    ? 'Clean plastic packaging, bottle, or rigid plastic container suitable for sorted waste collection when rinsed and dried.'
     : categoryName === 'Paper'
-    ? 'Paper or cardboard material that can be recycled when kept clean, dry, and unsoiled.'
+    ? 'Paper or cardboard material suitable for dry waste collection when kept clean, dry, and unsoiled.'
     : categoryName === 'Glass'
-    ? 'Glass bottle or jar that can be recycled safely when rinsed with caps removed.'
+    ? 'Glass bottle or jar suitable for safe sorted waste disposal when rinsed with caps removed.'
     : categoryName === 'Metal'
-    ? 'Metal can, tin, or scrap container that retains high recycling value when emptied and rinsed.'
+    ? 'Metal can, tin, or scrap container suitable for dry waste recovery when emptied and rinsed.'
     : categoryName === 'Organic'
     ? 'Biodegradable food or garden organic matter ideal for composting and soil enrichment.'
     : categoryName === 'E-Waste'
@@ -300,8 +300,8 @@ async function classifyWasteImage({ file, citizenId }) {
     const statusLabel = lowConfidence
       ? 'Low Confidence — Please Verify Manually'
       : enriched.isRecyclable
-      ? 'Recyclable'
-      : 'Non-Recyclable / Special Disposal';
+      ? 'Eligible Dry Waste'
+      : 'Special Waste Disposal';
 
     return {
       scanId: wasteItem._id,
@@ -334,8 +334,8 @@ async function classifyWasteImage({ file, citizenId }) {
       pointsAwardedOnScan: 0,
       multipleItemsDetected: mixedWaste || Boolean(inference.multipleItemsDetected),
       multiItemNote: mixedWaste
-        ? `Multiple materials (${detectedCategories.join(', ')}) were detected. Separate each material into its designated recycling stream.`
-        : 'For best recycling results, ensure materials are clean, dry, and sorted before collection.',
+        ? `Multiple materials (${detectedCategories.join(', ')}) were detected. Separate each material into its designated waste segregation stream.`
+        : 'For best waste disposal results, ensure materials are clean, dry, and sorted before collection.',
       modelUsed: inference.modelUsed || 'EcoLoop 6-Class Waste Classifier',
       modelLimitations:
         inference.modelLimitations ||

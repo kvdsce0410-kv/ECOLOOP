@@ -234,6 +234,9 @@ function applyDefaults(modelName, input) {
     if (!doc.receipt) {
       doc.receipt = { receiptId: null, issuedAt: null, pointsAwarded: 0, co2Saved: 0, remarks: '' };
     }
+    if (doc.completionVerifiedByAdmin === undefined) doc.completionVerifiedByAdmin = false;
+    if (doc.completionVerifiedAt === undefined) doc.completionVerifiedAt = null;
+    if (doc.completionVerifiedBy === undefined) doc.completionVerifiedBy = null;
   } else if (modelName === 'Voucher') {
     if (!doc.category) doc.category = 'Sustainability';
     if (doc.remainingStock === undefined) doc.remainingStock = 100;
@@ -263,6 +266,10 @@ function applyDefaults(modelName, input) {
     if (doc.voucherId === undefined) doc.voucherId = null;
     if (doc.couponCode === undefined) doc.couponCode = null;
     if (doc.idempotencyKey === undefined) doc.idempotencyKey = null;
+    if (!doc.approvalStatus) doc.approvalStatus = 'approved';
+    if (doc.approvedByAdminId === undefined) doc.approvedByAdminId = null;
+    if (doc.approvedAt === undefined) doc.approvedAt = null;
+    if (doc.rejectionReason === undefined) doc.rejectionReason = '';
   }
 
   return doc;
@@ -319,6 +326,7 @@ const POPULATE_MAP = {
   PickupRequest: {
     citizenId: 'User',
     assignedAgentId: 'User',
+    completionVerifiedBy: 'User',
   },
   Collector: {
     userId: 'User',
@@ -327,6 +335,7 @@ const POPULATE_MAP = {
     citizenId: 'User',
     voucherId: 'Voucher',
     pickupId: 'PickupRequest',
+    approvedByAdminId: 'User',
   },
   RecyclingIntake: {
     pickupId: 'PickupRequest',
@@ -518,6 +527,10 @@ class EmbeddedQuery {
     return this;
   }
 
+  lean() {
+    return this;
+  }
+
   async exec() {
     const includePassword = this.selectSpec.includes('+passwordHash');
     const result = await this.executor({
@@ -583,18 +596,65 @@ function createEmbeddedModel(modelName) {
 
       for (const item of items) {
         const doc = applyDefaults(modelName, item);
-        if (modelName === 'User' && docs.some((d) => d.email === doc.email)) {
-          const err = new Error('Duplicate value for email');
+        const dupErr = (field) => {
+          const err = new Error(`Duplicate value for ${field}`);
           err.code = 11000;
-          err.keyPattern = { email: 1 };
-          throw err;
+          err.keyPattern = { [field]: 1 };
+          return err;
+        };
+
+        if (modelName === 'User' && docs.some((d) => d.email === doc.email)) {
+          throw dupErr('email');
         }
         if (modelName === 'WasteCategory' && docs.some((d) => d.name === doc.name)) {
-          const err = new Error('Duplicate value for name');
-          err.code = 11000;
-          err.keyPattern = { name: 1 };
-          throw err;
+          throw dupErr('name');
         }
+        if (modelName === 'Collector' && docs.some((d) => toIdString(d.userId) === toIdString(doc.userId))) {
+          throw dupErr('userId');
+        }
+        if (modelName === 'PickupRequest') {
+          if (docs.some((d) => d.requestCode === doc.requestCode)) {
+            throw dupErr('requestCode');
+          }
+          if (
+            typeof doc.idempotencyKey === 'string' &&
+            docs.some(
+              (d) =>
+                toIdString(d.citizenId) === toIdString(doc.citizenId) &&
+                d.idempotencyKey === doc.idempotencyKey
+            )
+          ) {
+            throw dupErr('idempotencyKey');
+          }
+        }
+        if (modelName === 'RecyclingIntake') {
+          if (docs.some((d) => toIdString(d.pickupId) === toIdString(doc.pickupId))) {
+            throw dupErr('pickupId');
+          }
+          if (docs.some((d) => d.intakeCode === doc.intakeCode)) {
+            throw dupErr('intakeCode');
+          }
+        }
+        if (modelName === 'RewardTransaction') {
+          if (
+            doc.pickupId &&
+            doc.transactionType === 'earn' &&
+            docs.some(
+              (d) =>
+                d.transactionType === 'earn' &&
+                toIdString(d.pickupId) === toIdString(doc.pickupId)
+            )
+          ) {
+            throw dupErr('pickupId');
+          }
+          if (typeof doc.couponCode === 'string' && docs.some((d) => d.couponCode === doc.couponCode)) {
+            throw dupErr('couponCode');
+          }
+          if (typeof doc.idempotencyKey === 'string' && docs.some((d) => d.idempotencyKey === doc.idempotencyKey)) {
+            throw dupErr('idempotencyKey');
+          }
+        }
+
         docs.push(doc);
         created.push(wrapDocument(modelName, doc));
       }
@@ -744,7 +804,8 @@ function createHybridModel(name, mongooseModel) {
 }
 
 function getOrCreateJwtSecret() {
-  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  const envSecret = typeof process.env.JWT_SECRET === 'string' ? process.env.JWT_SECRET.trim() : '';
+  if (envSecret.length >= 16 && envSecret !== '50') return envSecret;
   const secretFile = path.join(DATA_DIR, 'jwt.secret');
   try {
     ensureDataDir();

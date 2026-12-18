@@ -19,16 +19,19 @@ async function getDashboard(req, res, next) {
       unreadNotifications,
     ] = await Promise.all([
       PickupRequest.countDocuments({ assignedAgentId: agentId }),
-      PickupRequest.countDocuments({ assignedAgentId: agentId, status: PICKUP_STATUS.ASSIGNED }),
       PickupRequest.countDocuments({
         assignedAgentId: agentId,
-        status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.RECYCLED] },
+        status: { $in: [PICKUP_STATUS.ASSIGNED, PICKUP_STATUS.ACCEPTED, PICKUP_STATUS.ON_THE_WAY] },
+      }),
+      PickupRequest.countDocuments({
+        assignedAgentId: agentId,
+        status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.COMPLETED, PICKUP_STATUS.RECYCLED] },
       }),
       PickupRequest.aggregate([
         {
           $match: {
             assignedAgentId: agentId,
-            status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.RECYCLED] },
+            status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.COMPLETED, PICKUP_STATUS.RECYCLED] },
             'receipt.issuedAt': { $gte: startOfToday },
           },
         },
@@ -89,7 +92,7 @@ async function getPerformance(req, res, next) {
         {
           $match: {
             assignedAgentId: agentId,
-            status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.RECYCLED] },
+            status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.COMPLETED, PICKUP_STATUS.RECYCLED] },
           },
         },
         {

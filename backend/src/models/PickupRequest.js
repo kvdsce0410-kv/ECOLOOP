@@ -157,6 +157,19 @@ const pickupRequestSchema = new mongoose.Schema(
       co2Saved: { type: Number, default: 0 },
       remarks: { type: String, default: '' },
     },
+    completionVerifiedByAdmin: {
+      type: Boolean,
+      default: false,
+    },
+    completionVerifiedAt: {
+      type: Date,
+      default: null,
+    },
+    completionVerifiedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
   },
   { timestamps: true }
 );
@@ -164,6 +177,13 @@ const pickupRequestSchema = new mongoose.Schema(
 pickupRequestSchema.index({ citizenId: 1, status: 1, createdAt: -1 });
 pickupRequestSchema.index({ assignedAgentId: 1, status: 1, pickupDate: 1 });
 pickupRequestSchema.index({ location: '2dsphere' });
+pickupRequestSchema.index(
+  { citizenId: 1, idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $type: 'string' } },
+  }
+);
 
 const { createHybridModel } = require('../config/embeddedStore');
 
