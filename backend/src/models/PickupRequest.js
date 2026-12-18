@@ -127,6 +127,19 @@ const pickupRequestSchema = new mongoose.Schema(
       ref: 'WasteItem',
       default: null,
     },
+    idempotencyKey: {
+      type: String,
+      trim: true,
+      maxlength: 100,
+      default: null,
+      index: true,
+    },
+    rejectionReason: {
+      type: String,
+      trim: true,
+      maxlength: 400,
+      default: '',
+    },
     status: {
       type: String,
       enum: Object.values(PICKUP_STATUS),
@@ -152,4 +165,6 @@ pickupRequestSchema.index({ citizenId: 1, status: 1, createdAt: -1 });
 pickupRequestSchema.index({ assignedAgentId: 1, status: 1, pickupDate: 1 });
 pickupRequestSchema.index({ location: '2dsphere' });
 
-module.exports = mongoose.model('PickupRequest', pickupRequestSchema);
+const { createHybridModel } = require('../config/embeddedStore');
+
+module.exports = createHybridModel('PickupRequest', mongoose.model('PickupRequest', pickupRequestSchema));

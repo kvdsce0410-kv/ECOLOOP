@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import {
   Award,
   BarChart3,
+  Bell,
+  Check,
   CheckCircle2,
   Factory,
   LayoutDashboard,
@@ -13,6 +15,7 @@ import {
   Truck,
   UserPlus,
   Users,
+  XCircle,
 } from 'lucide-react';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import StatCard from '../../components/ui/StatCard';
@@ -25,8 +28,10 @@ import Modal from '../../components/ui/Modal';
 import { DashboardSkeleton } from '../../components/ui/Skeleton';
 import AnalyticsChartsPanel from '../../features/analytics/AnalyticsChartsPanel';
 import PickupMapOverview from '../../features/tracking/PickupMapOverview';
+import NotificationsPanel from '../../features/notifications/NotificationsPanel';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../context/LanguageContext';
 import { getDemoState, saveDemoState } from '../../services/demoStore';
 import { PICKUP_STATUSES, WASTE_CATEGORIES } from '../../utils/constants';
 import {
@@ -37,18 +42,11 @@ import {
   formatWeight,
 } from '../../utils/formatters';
 
-const NAV_ITEMS = [
-  { to: '/admin', label: 'Overview', icon: LayoutDashboard, end: true },
-  { to: '/admin/pickups', label: 'Pickup Operations', icon: Truck },
-  { to: '/admin/intakes', label: 'Recycling Intakes', icon: Factory },
-  { to: '/admin/agents', label: 'Collection Agents', icon: PackageCheck },
-  { to: '/admin/users', label: 'Users', icon: Users },
-  { to: '/admin/categories', label: 'Waste Categories', icon: Settings },
-  { to: '/admin/analytics', label: 'Analytics & Reports', icon: BarChart3 },
-];
-
 export default function AdminDashboard() {
   const { user, isDemo } = useAuth();
+  const { t, translateCategory, translateStatus, translateRole, translateAvailability } =
+    useLanguage();
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [overview, setOverview] = useState({});
@@ -58,6 +56,7 @@ export default function AdminDashboard() {
   const [intakes, setIntakes] = useState([]);
   const [categories, setCategories] = useState([]);
   const [analytics, setAnalytics] = useState(null);
+  const [notifications, setNotifications] = useState([]);
 
   // Filters
   const [statusFilter, setStatusFilter] = useState('');
@@ -69,10 +68,15 @@ export default function AdminDashboard() {
   const [selectedAgentId, setSelectedAgentId] = useState('');
   const [assignRemarks, setAssignRemarks] = useState('');
 
+  // Reject modal
+  const [rejectTarget, setRejectTarget] = useState(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectSubmitting, setRejectSubmitting] = useState(false);
+
   // Intake modal
   const [intakeTarget, setIntakeTarget] = useState(null);
   const [intakeForm, setIntakeForm] = useState({
-    facilityName: 'Central Material Recovery Facility',
+    facilityName: t('admin.facilityDefault'),
     batchNumber: '',
     acceptedWeight: '',
     rejectedWeight: '0',
@@ -91,6 +95,30 @@ export default function AdminDashboard() {
   });
   const [actionMessage, setActionMessage] = useState('');
   const [actionError, setActionError] = useState('');
+
+  const unreadNotifCount = useMemo(() => {
+    const localCount = notifications.filter((n) => !n.read).length;
+    return notifications.length > 0 ? localCount : Number(overview.unreadNotifications || 0);
+  }, [notifications, overview.unreadNotifications]);
+
+  const navItems = useMemo(
+    () => [
+      { to: '/admin', label: t('admin.navOverview'), icon: LayoutDashboard, end: true },
+      { to: '/admin/pickups', label: t('admin.navPickups'), icon: Truck },
+      { to: '/admin/intakes', label: t('admin.navIntakes'), icon: Factory },
+      { to: '/admin/agents', label: t('admin.navAgents'), icon: PackageCheck },
+      { to: '/admin/users', label: t('admin.navUsers'), icon: Users },
+      { to: '/admin/categories', label: t('admin.navCategories'), icon: Settings },
+      { to: '/admin/analytics', label: t('admin.navAnalytics'), icon: BarChart3 },
+      {
+        to: '/admin/notifications',
+        label: t('admin.navNotifications'),
+        icon: Bell,
+        badge: unreadNotifCount,
+      },
+    ],
+    [t, unreadNotifCount]
+  );
 
   const buildDemoAnalytics = (state) => {
     const completed = state.pickups.filter((p) => ['Collected', 'Recycled'].includes(p.status));
@@ -126,7 +154,9 @@ export default function AdminDashboard() {
       agentPerformance: demoAgents.map((a) => ({
         agentId: a._id,
         name: a.name,
-        completedPickups: completed.filter((p) => (p.assignedAgentId?._id || p.assignedAgentId) === a._id).length,
+        completedPickups: completed.filter(
+          (p) => (p.assignedAgentId?._id || p.assignedAgentId) === a._id
+        ).length,
         verifiedWeight: completed
           .filter((p) => (p.assignedAgentId?._id || p.assignedAgentId) === a._id)
           .reduce((acc, p) => acc + Number(p.verifiedWeight || 0), 0),
@@ -134,36 +164,49 @@ export default function AdminDashboard() {
     };
   };
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      if (isDemo) {
-        const state = getDemoState();
-        const completed = state.pickups.filter((p) => ['Collected', 'Recycled'].includes(p.status));
-        setOverview({
-          registeredCitizens: state.users.filter((u) => u.role === 'citizen').length,
-          registeredAgents: state.users.filter((u) => u.role === 'agent').length,
-          totalPickups: state.pickups.length,
-          pendingPickups: state.pickups.filter((p) => ['Requested', 'Assigned'].includes(p.status)).length,
-          completedPickups: completed.length,
-          totalRecycledWeight: completed.reduce((a, p) => a + Number(p.verifiedWeight || 0), 0),
-          totalCo2Saved: completed.reduce((a, p) => a + Number(p.receipt?.co2Saved || 0), 0),
-          totalEcoPointsDistributed: state.transactions
-            .filter((t) => t.transactionType === 'earn')
-            .reduce((a, t) => a + t.points, 0),
-        });
-        setPickups(state.pickups);
-        setUsers(state.users);
-        setAgents(state.users.filter((u) => u.role === 'agent'));
-        setIntakes(state.intakes);
-        setCategories(state.categories);
-        setAnalytics(buildDemoAnalytics(state));
-        return;
-      }
+  const loadData = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!silent) setLoading(true);
+      setError('');
+      try {
+        if (isDemo) {
+          const state = getDemoState();
+          const completed = state.pickups.filter((p) => ['Collected', 'Recycled'].includes(p.status));
+          const myNotifs = state.notifications.filter((n) => n.userId === user._id);
+          setOverview({
+            registeredCitizens: state.users.filter((u) => u.role === 'citizen').length,
+            registeredAgents: state.users.filter((u) => u.role === 'agent').length,
+            totalPickups: state.pickups.length,
+            pendingPickups: state.pickups.filter((p) =>
+              ['Requested', 'Accepted', 'Assigned'].includes(p.status)
+            ).length,
+            completedPickups: completed.length,
+            totalRecycledWeight: completed.reduce((a, p) => a + Number(p.verifiedWeight || 0), 0),
+            totalCo2Saved: completed.reduce((a, p) => a + Number(p.receipt?.co2Saved || 0), 0),
+            totalEcoPointsDistributed: state.transactions
+              .filter((tx) => tx.transactionType === 'earn')
+              .reduce((a, tx) => a + tx.points, 0),
+          });
+          setPickups(state.pickups);
+          setUsers(state.users);
+          setAgents(state.users.filter((u) => u.role === 'agent'));
+          setIntakes(state.intakes);
+          setCategories(state.categories);
+          setAnalytics(buildDemoAnalytics(state));
+          setNotifications(myNotifs);
+          return;
+        }
 
-      const [dashRes, pickupsRes, usersRes, agentsRes, intakesRes, catsRes, analyticsRes] =
-        await Promise.all([
+        const [
+          dashRes,
+          pickupsRes,
+          usersRes,
+          agentsRes,
+          intakesRes,
+          catsRes,
+          analyticsRes,
+          notifRes,
+        ] = await Promise.all([
           api.get('/admin/dashboard'),
           api.get('/pickups?limit=100'),
           api.get('/admin/users?limit=100'),
@@ -171,25 +214,124 @@ export default function AdminDashboard() {
           api.get('/admin/intakes'),
           api.get('/admin/categories'),
           api.get('/admin/analytics'),
+          api.get('/notifications'),
         ]);
 
-      setOverview(dashRes.data?.data?.overview || {});
-      setPickups(pickupsRes.data?.data?.pickups || []);
-      setUsers(usersRes.data?.data?.users || []);
-      setAgents(agentsRes.data?.data?.agents || []);
-      setIntakes(intakesRes.data?.data?.intakes || []);
-      setCategories(catsRes.data?.data?.categories || []);
-      setAnalytics(analyticsRes.data?.data || null);
-    } catch (err) {
-      setError(extractErrorMessage(err, 'Unable to load admin operations center.'));
-    } finally {
-      setLoading(false);
-    }
-  }, [isDemo]);
+        setOverview(dashRes.data?.data?.overview || {});
+        setPickups(pickupsRes.data?.data?.pickups || []);
+        setUsers(usersRes.data?.data?.users || []);
+        setAgents(agentsRes.data?.data?.agents || []);
+        setIntakes(intakesRes.data?.data?.intakes || []);
+        setCategories(catsRes.data?.data?.categories || []);
+        setAnalytics(analyticsRes.data?.data || null);
+        setNotifications(notifRes.data?.data?.notifications || []);
+      } catch (err) {
+        if (!silent) {
+          setError(extractErrorMessage(err, t('admin.failedLoadAdmin')));
+        }
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [isDemo, user?._id, t]
+  );
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Background polling & focus refresh for Admin real-time sync with Citizen/Agent actions
+  useEffect(() => {
+    if (isDemo) return undefined;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadData({ silent: true });
+      }
+    }, 12000);
+    const onFocus = () => void loadData({ silent: true });
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [isDemo, loadData]);
+
+  const handleAcceptPickup = async (pickup) => {
+    setActionError('');
+    setActionMessage('');
+    try {
+      if (isDemo) {
+        const state = getDemoState();
+        const target = state.pickups.find((p) => p._id === pickup._id);
+        if (target) {
+          const prev = target.status;
+          target.status = 'Accepted';
+          target.trackingHistory.push({
+            previousStatus: prev,
+            newStatus: 'Accepted',
+            timestamp: new Date().toISOString(),
+            updatedByRole: 'admin',
+            remarks: 'Accepted by Admin',
+          });
+          saveDemoState(state);
+        }
+        setActionMessage(t('admin.acceptedLiveMsg', { code: pickup.requestCode }));
+        await loadData({ silent: true });
+        return;
+      }
+
+      await api.patch(`/pickups/${pickup._id}/status`, { status: 'Accepted' });
+      setActionMessage(t('admin.acceptedLiveMsg', { code: pickup.requestCode }));
+      await loadData({ silent: true });
+    } catch (err) {
+      setActionError(extractErrorMessage(err, t('admin.failedStatusUpdate')));
+    }
+  };
+
+  const handleRejectSubmit = async (e) => {
+    e.preventDefault();
+    if (!rejectTarget) return;
+    setActionError('');
+    setActionMessage('');
+    setRejectSubmitting(true);
+    try {
+      if (isDemo) {
+        const state = getDemoState();
+        const target = state.pickups.find((p) => p._id === rejectTarget._id);
+        if (target) {
+          const prev = target.status;
+          target.status = 'Rejected';
+          target.rejectionReason = rejectReason.trim();
+          target.trackingHistory.push({
+            previousStatus: prev,
+            newStatus: 'Rejected',
+            timestamp: new Date().toISOString(),
+            updatedByRole: 'admin',
+            remarks: rejectReason.trim() || 'Rejected by Admin',
+          });
+          saveDemoState(state);
+        }
+        setActionMessage(t('admin.rejectedLiveMsg', { code: rejectTarget.requestCode }));
+        setRejectTarget(null);
+        setRejectReason('');
+        await loadData({ silent: true });
+        return;
+      }
+
+      await api.patch(`/pickups/${rejectTarget._id}/status`, {
+        status: 'Rejected',
+        remarks: rejectReason.trim(),
+      });
+      setActionMessage(t('admin.rejectedLiveMsg', { code: rejectTarget.requestCode }));
+      setRejectTarget(null);
+      setRejectReason('');
+      await loadData({ silent: true });
+    } catch (err) {
+      setActionError(extractErrorMessage(err, t('admin.failedStatusUpdate')));
+    } finally {
+      setRejectSubmitting(false);
+    }
+  };
 
   const handleAssignSubmit = async (e) => {
     e.preventDefault();
@@ -211,13 +353,13 @@ export default function AdminDashboard() {
             newStatus: 'Assigned',
             timestamp: new Date().toISOString(),
             updatedByRole: 'admin',
-            remarks: assignRemarks || `Assigned to ${agent.name}`,
+            remarks: assignRemarks || agent.name,
           });
           saveDemoState(state);
         }
-        setActionMessage(`Assigned ${assignTarget.requestCode} in Demo Mode.`);
+        setActionMessage(t('admin.assignedDemoMsg', { code: assignTarget.requestCode }));
         setAssignTarget(null);
-        await loadData();
+        await loadData({ silent: true });
         return;
       }
 
@@ -225,11 +367,11 @@ export default function AdminDashboard() {
         agentId: selectedAgentId,
         remarks: assignRemarks,
       });
-      setActionMessage(`Assigned agent to ${assignTarget.requestCode}.`);
+      setActionMessage(t('admin.assignedLiveMsg', { code: assignTarget.requestCode }));
       setAssignTarget(null);
-      await loadData();
+      await loadData({ silent: true });
     } catch (err) {
-      setActionError(extractErrorMessage(err, 'Failed to assign agent.'));
+      setActionError(extractErrorMessage(err, t('admin.failedAssign')));
     }
   };
 
@@ -250,7 +392,7 @@ export default function AdminDashboard() {
             newStatus: 'Recycled',
             timestamp: new Date().toISOString(),
             updatedByRole: 'admin',
-            remarks: `Intake confirmed at ${intakeForm.facilityName} (Batch ${intakeForm.batchNumber})`,
+            remarks: `${intakeForm.facilityName} (${intakeForm.batchNumber})`,
           });
           state.intakes.unshift({
             _id: `int-demo-${Date.now()}`,
@@ -266,9 +408,9 @@ export default function AdminDashboard() {
           });
           saveDemoState(state);
         }
-        setActionMessage(`Recycling intake confirmed for ${intakeTarget.requestCode}.`);
+        setActionMessage(t('admin.intakeDemoMsg', { code: intakeTarget.requestCode }));
         setIntakeTarget(null);
-        await loadData();
+        await loadData({ silent: true });
         return;
       }
 
@@ -280,11 +422,11 @@ export default function AdminDashboard() {
         rejectedWeight: Number(intakeForm.rejectedWeight || 0),
         notes: intakeForm.notes,
       });
-      setActionMessage(`Intake recorded and ${intakeTarget.requestCode} marked Recycled.`);
+      setActionMessage(t('admin.intakeLiveMsg', { code: intakeTarget.requestCode }));
       setIntakeTarget(null);
-      await loadData();
+      await loadData({ silent: true });
     } catch (err) {
-      setActionError(extractErrorMessage(err, 'Failed to confirm recycling intake.'));
+      setActionError(extractErrorMessage(err, t('admin.failedIntake')));
     }
   };
 
@@ -295,11 +437,11 @@ export default function AdminDashboard() {
       const found = state.users.find((u) => u._id === targetUser._id);
       if (found) found.accountStatus = nextStatus;
       saveDemoState(state);
-      await loadData();
+      await loadData({ silent: true });
       return;
     }
     await api.patch(`/admin/users/${targetUser._id}`, { accountStatus: nextStatus });
-    await loadData();
+    await loadData({ silent: true });
   };
 
   const handleCreateAgent = async (e) => {
@@ -323,7 +465,8 @@ export default function AdminDashboard() {
         });
         saveDemoState(state);
         setAgentModalOpen(false);
-        await loadData();
+        setActionMessage(t('admin.agentProvisionedMsg'));
+        await loadData({ silent: true });
         return;
       }
 
@@ -337,10 +480,10 @@ export default function AdminDashboard() {
         password: '',
         serviceArea: 'City Central',
       });
-      setActionMessage('Collection agent provisioned successfully.');
-      await loadData();
+      setActionMessage(t('admin.agentProvisionedMsg'));
+      await loadData({ silent: true });
     } catch (err) {
-      setActionError(extractErrorMessage(err, 'Failed to provision agent.'));
+      setActionError(extractErrorMessage(err, t('admin.failedProvision')));
     }
   };
 
@@ -353,16 +496,43 @@ export default function AdminDashboard() {
         target.carbonFactorPerKg = Number(carbonFactorPerKg);
         saveDemoState(state);
       }
-      setActionMessage(`Updated ${cat.name} rates in Demo Mode.`);
-      await loadData();
+      setActionMessage(t('admin.ratesDemoMsg', { name: translateCategory(cat.name) }));
+      await loadData({ silent: true });
       return;
     }
     await api.put(`/admin/categories/${cat._id}`, {
       pointsPerKg: Number(pointsPerKg),
       carbonFactorPerKg: Number(carbonFactorPerKg),
     });
-    setActionMessage(`Updated ${cat.name} rates in MongoDB.`);
-    await loadData();
+    setActionMessage(t('admin.ratesLiveMsg', { name: translateCategory(cat.name) }));
+    await loadData({ silent: true });
+  };
+
+  const handleMarkNotifRead = async (id) => {
+    if (isDemo) {
+      const state = getDemoState();
+      const target = state.notifications.find((n) => n._id === id);
+      if (target) target.read = true;
+      saveDemoState(state);
+      await loadData({ silent: true });
+      return;
+    }
+    await api.patch(`/notifications/${id}/read`);
+    await loadData({ silent: true });
+  };
+
+  const handleMarkAllRead = async () => {
+    if (isDemo) {
+      const state = getDemoState();
+      state.notifications.forEach((n) => {
+        if (n.userId === user._id) n.read = true;
+      });
+      saveDemoState(state);
+      await loadData({ silent: true });
+      return;
+    }
+    await api.patch('/notifications/read-all');
+    await loadData({ silent: true });
   };
 
   const filteredPickups = pickups.filter((p) => {
@@ -382,12 +552,14 @@ export default function AdminDashboard() {
   });
 
   const collectedAwaitingIntake = pickups.filter((p) => p.status === 'Collected');
+  const filterCategoriesList = categories.length > 0 ? categories : WASTE_CATEGORIES;
 
   return (
     <DashboardLayout
-      title="EcoLoop Admin Control Center"
-      subtitle={`Signed in as ${user?.name || 'Administrator'}`}
-      navItems={NAV_ITEMS}
+      title={t('admin.title')}
+      subtitle={t('admin.subtitle', { name: user?.name || t('admin.defaultAdminName') })}
+      navItems={navItems}
+      onRefresh={() => loadData()}
     >
       {error && (
         <Alert type="error" className="mb-4">
@@ -415,30 +587,37 @@ export default function AdminDashboard() {
               <div className="space-y-6">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <StatCard
-                    title="Registered Citizens"
+                    title={t('admin.kpiCitizens')}
                     value={formatNumber(overview.registeredCitizens)}
-                    subtitle={`Agents: ${formatNumber(overview.registeredAgents)}`}
+                    subtitle={t('admin.kpiAgents', {
+                      count: formatNumber(overview.registeredAgents),
+                    })}
                     icon={Users}
                     accent="forest"
                   />
                   <StatCard
-                    title="Pickup Requests"
+                    title={t('admin.kpiPickups')}
                     value={formatNumber(overview.totalPickups)}
-                    subtitle={`Pending: ${formatNumber(overview.pendingPickups)} • Done: ${formatNumber(overview.completedPickups)}`}
+                    subtitle={t('admin.kpiPendingDone', {
+                      pending: formatNumber(overview.pendingPickups),
+                      done: formatNumber(overview.completedPickups),
+                    })}
                     icon={Truck}
                     accent="amber"
                   />
                   <StatCard
-                    title="Total Recycled Weight"
+                    title={t('admin.kpiRecycledWeight')}
                     value={formatWeight(overview.totalRecycledWeight)}
-                    subtitle={`CO2 Saved: ${formatCo2(overview.totalCo2Saved)}`}
+                    subtitle={t('admin.totalCo2Saved', {
+                      value: formatCo2(overview.totalCo2Saved),
+                    })}
                     icon={Recycle}
                     accent="emerald"
                   />
                   <StatCard
-                    title="Eco-Points Distributed"
+                    title={t('admin.kpiPointsDistributed')}
                     value={formatNumber(overview.totalEcoPointsDistributed)}
-                    subtitle="Verified credits only"
+                    subtitle={t('admin.kpiVerifiedOnly')}
                     icon={Award}
                     accent="sky"
                   />
@@ -446,9 +625,9 @@ export default function AdminDashboard() {
 
                 <Card>
                   <h2 className="text-base font-bold text-slate-900 mb-3">
-                    City-Wide Pickup Locations
+                    {t('admin.cityMapTitle')}
                   </h2>
-                  <PickupMapOverview pickups={pickups} height="h-80" />
+                  <PickupMapOverview pickups={pickups} height="h-72 sm:h-80" />
                 </Card>
 
                 <AnalyticsChartsPanel analytics={analytics} />
@@ -462,10 +641,10 @@ export default function AdminDashboard() {
               <Card className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-lg font-bold text-slate-900">Pickup Requests Queue</h2>
-                    <p className="text-xs text-slate-500">
-                      Filter requests and assign or reassign active collection agents.
-                    </p>
+                    <h2 className="text-lg font-bold text-slate-900">
+                      {t('admin.pickupsQueueTitle')}
+                    </h2>
+                    <p className="text-xs text-slate-500">{t('admin.pickupsQueueSub')}</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <select
@@ -473,10 +652,10 @@ export default function AdminDashboard() {
                       onChange={(e) => setStatusFilter(e.target.value)}
                       className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
                     >
-                      <option value="">All Statuses</option>
+                      <option value="">{t('common.allStatuses')}</option>
                       {PICKUP_STATUSES.map((s) => (
                         <option key={s} value={s}>
-                          {s}
+                          {translateStatus(s)}
                         </option>
                       ))}
                     </select>
@@ -485,10 +664,10 @@ export default function AdminDashboard() {
                       onChange={(e) => setCategoryFilter(e.target.value)}
                       className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
                     >
-                      <option value="">All Categories</option>
-                      {WASTE_CATEGORIES.map((c) => (
+                      <option value="">{t('common.allCategories')}</option>
+                      {filterCategoriesList.map((c) => (
                         <option key={c.name} value={c.name}>
-                          {c.name}
+                          {translateCategory(c.name)}
                         </option>
                       ))}
                     </select>
@@ -496,20 +675,20 @@ export default function AdminDashboard() {
                 </div>
 
                 {filteredPickups.length === 0 ? (
-                  <EmptyState icon={Truck} title="No matching pickup requests" />
+                  <EmptyState icon={Truck} title={t('admin.noMatchingPickups')} />
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-sm text-left">
+                    <table className="w-full min-w-[780px] text-sm text-left">
                       <thead>
                         <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                          <th className="py-2.5 pr-3">Code</th>
-                          <th className="py-2.5 pr-3">Citizen</th>
-                          <th className="py-2.5 pr-3">Category</th>
-                          <th className="py-2.5 pr-3">Weight</th>
-                          <th className="py-2.5 pr-3">Schedule</th>
-                          <th className="py-2.5 pr-3">Agent</th>
-                          <th className="py-2.5 pr-3">Status</th>
-                          <th className="py-2.5 text-right">Action</th>
+                          <th className="py-2.5 pr-3">{t('admin.codeCol')}</th>
+                          <th className="py-2.5 pr-3">{t('agent.citizenCol')}</th>
+                          <th className="py-2.5 pr-3">{t('common.category')}</th>
+                          <th className="py-2.5 pr-3">{t('common.weight')}</th>
+                          <th className="py-2.5 pr-3">{t('admin.scheduleCol')}</th>
+                          <th className="py-2.5 pr-3">{t('admin.agentCol')}</th>
+                          <th className="py-2.5 pr-3">{t('common.status')}</th>
+                          <th className="py-2.5 text-right">{t('common.action')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -520,38 +699,68 @@ export default function AdminDashboard() {
                               <p className="font-semibold text-slate-800">{p.citizenId?.name}</p>
                               <p className="text-slate-500 truncate max-w-[180px]">{p.address}</p>
                             </td>
-                            <td className="py-3 pr-3">{p.verifiedCategory || p.wasteCategory}</td>
-                            <td className="py-3 pr-3 text-xs">
-                              {p.verifiedWeight
-                                ? `${p.verifiedWeight} kg (ver)`
-                                : `${p.estimatedWeight} kg (est)`}
+                            <td className="py-3 pr-3">
+                              {translateCategory(p.verifiedCategory || p.wasteCategory)}
                             </td>
-                            <td className="py-3 pr-3 text-xs">
+                            <td className="py-3 pr-3 text-xs whitespace-nowrap">
+                              {p.verifiedWeight
+                                ? `${p.verifiedWeight} ${t('common.kg')} (${t('citizen.verifiedLabel')})`
+                                : `${p.estimatedWeight} ${t('common.kg')} (${t('citizen.estLabel')})`}
+                            </td>
+                            <td className="py-3 pr-3 text-xs whitespace-nowrap">
                               {formatDate(p.pickupDate)} <br />
                               <span className="text-slate-500">{p.timeSlot}</span>
                             </td>
                             <td className="py-3 pr-3 text-xs">
-                              {p.assignedAgentId?.name || 'Unassigned'}
+                              {p.assignedAgentId?.name || t('admin.unassigned')}
                             </td>
                             <td className="py-3 pr-3">
                               <StatusBadge status={p.status} />
                             </td>
                             <td className="py-3 text-right">
-                              {['Requested', 'Assigned'].includes(p.status) && (
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  onClick={() => {
-                                    setAssignTarget(p);
-                                    setSelectedAgentId(
-                                      p.assignedAgentId?._id || agents[0]?._id || ''
-                                    );
-                                    setAssignRemarks('');
-                                  }}
-                                >
-                                  {p.status === 'Assigned' ? 'Reassign' : 'Assign Agent'}
-                                </Button>
-                              )}
+                              <div className="inline-flex flex-wrap justify-end gap-1.5">
+                                {p.status === 'Requested' && (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() => handleAcceptPickup(p)}
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                    {t('admin.acceptRequest')}
+                                  </Button>
+                                )}
+                                {['Requested', 'Accepted', 'Assigned'].includes(p.status) && (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() => {
+                                      setAssignTarget(p);
+                                      setSelectedAgentId(
+                                        p.assignedAgentId?._id || agents[0]?._id || ''
+                                      );
+                                      setAssignRemarks('');
+                                    }}
+                                  >
+                                    {p.status === 'Assigned'
+                                      ? t('admin.reassign')
+                                      : t('admin.assignAgent')}
+                                  </Button>
+                                )}
+                                {['Requested', 'Accepted', 'Assigned'].includes(p.status) && (
+                                  <Button
+                                    size="sm"
+                                    variant="danger"
+                                    onClick={() => {
+                                      setActionError('');
+                                      setRejectTarget(p);
+                                      setRejectReason('');
+                                    }}
+                                  >
+                                    <XCircle className="h-3.5 w-3.5" />
+                                    {t('admin.rejectRequest')}
+                                  </Button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -570,19 +779,16 @@ export default function AdminDashboard() {
                 <Card className="space-y-4">
                   <div>
                     <h2 className="text-lg font-bold text-slate-900">
-                      Collected Pickups Awaiting Recycling Center Intake
+                      {t('admin.awaitingIntakeTitle')}
                     </h2>
-                    <p className="text-xs text-slate-500">
-                      A pickup transitions to <strong>Recycled</strong> only after authorized MRF
-                      intake confirmation.
-                    </p>
+                    <p className="text-xs text-slate-500">{t('admin.awaitingIntakeSub')}</p>
                   </div>
 
                   {collectedAwaitingIntake.length === 0 ? (
                     <EmptyState
                       icon={CheckCircle2}
-                      title="All collected pickups have been processed"
-                      description="Pickups marked Collected by agents will appear here for facility intake."
+                      title={t('admin.allProcessedTitle')}
+                      description={t('admin.allProcessedDesc')}
                     />
                   ) : (
                     <div className="space-y-3">
@@ -594,11 +800,17 @@ export default function AdminDashboard() {
                           <div className="text-xs space-y-0.5">
                             <p className="text-sm font-bold text-slate-900">{p.requestCode}</p>
                             <p className="text-slate-700">
-                              Category: <strong>{p.verifiedCategory || p.wasteCategory}</strong> •
-                              Verified Weight: <strong>{formatWeight(p.verifiedWeight)}</strong>
+                              {t('common.category')}:{' '}
+                              <strong>
+                                {translateCategory(p.verifiedCategory || p.wasteCategory)}
+                              </strong>{' '}
+                              • {t('citizen.verifiedWeightCol')}:{' '}
+                              <strong>{formatWeight(p.verifiedWeight)}</strong>
                             </p>
                             <p className="text-slate-500">
-                              Collected by: {p.assignedAgentId?.name || 'Agent'}
+                              {t('admin.collectedBy', {
+                                name: p.assignedAgentId?.name || t('agent.defaultName'),
+                              })}
                             </p>
                           </div>
                           <Button
@@ -606,7 +818,7 @@ export default function AdminDashboard() {
                             onClick={() => {
                               setIntakeTarget(p);
                               setIntakeForm({
-                                facilityName: 'Central Material Recovery Facility',
+                                facilityName: t('admin.facilityDefault'),
                                 batchNumber: `BATCH-${new Date().getFullYear()}-${Math.floor(
                                   100 + Math.random() * 900
                                 )}`,
@@ -617,7 +829,7 @@ export default function AdminDashboard() {
                             }}
                           >
                             <Factory className="h-4 w-4" />
-                            Confirm Facility Intake
+                            {t('admin.confirmFacilityIntake')}
                           </Button>
                         </div>
                       ))}
@@ -627,21 +839,21 @@ export default function AdminDashboard() {
 
                 <Card>
                   <h3 className="text-base font-bold text-slate-900 mb-3">
-                    Confirmed Recycling Center Intakes
+                    {t('admin.confirmedIntakesTitle')}
                   </h3>
                   {intakes.length === 0 ? (
-                    <EmptyState icon={Factory} title="No intake records yet" />
+                    <EmptyState icon={Factory} title={t('admin.noIntakesTitle')} />
                   ) : (
                     <div className="overflow-x-auto">
-                      <table className="w-full text-sm text-left">
+                      <table className="w-full min-w-[600px] text-sm text-left">
                         <thead>
                           <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                            <th className="py-2 pr-4">Intake Code</th>
-                            <th className="py-2 pr-4">Facility</th>
-                            <th className="py-2 pr-4">Batch</th>
-                            <th className="py-2 pr-4">Material</th>
-                            <th className="py-2 pr-4">Accepted</th>
-                            <th className="py-2">Confirmed</th>
+                            <th className="py-2 pr-4">{t('admin.intakeCode')}</th>
+                            <th className="py-2 pr-4">{t('admin.facility')}</th>
+                            <th className="py-2 pr-4">{t('admin.batch')}</th>
+                            <th className="py-2 pr-4">{t('citizen.materialCol')}</th>
+                            <th className="py-2 pr-4">{t('admin.accepted')}</th>
+                            <th className="py-2">{t('admin.confirmed')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -652,7 +864,9 @@ export default function AdminDashboard() {
                               </td>
                               <td className="py-2.5 pr-4">{i.facilityName}</td>
                               <td className="py-2.5 pr-4 text-xs">{i.batchNumber}</td>
-                              <td className="py-2.5 pr-4">{i.acceptedCategory}</td>
+                              <td className="py-2.5 pr-4">
+                                {translateCategory(i.acceptedCategory)}
+                              </td>
                               <td className="py-2.5 pr-4">{formatWeight(i.acceptedWeight)}</td>
                               <td className="py-2.5 text-xs text-slate-500">
                                 {formatDate(i.confirmedAt)}
@@ -674,21 +888,17 @@ export default function AdminDashboard() {
               <Card className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-lg font-bold text-slate-900">
-                      Collection Agents &amp; Fleet Availability
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      Provision new field agents and monitor verified collection metrics.
-                    </p>
+                    <h2 className="text-lg font-bold text-slate-900">{t('admin.agentsTitle')}</h2>
+                    <p className="text-xs text-slate-500">{t('admin.agentsSub')}</p>
                   </div>
                   <Button size="sm" onClick={() => setAgentModalOpen(true)}>
                     <UserPlus className="h-4 w-4" />
-                    Provision Agent
+                    {t('admin.provisionAgent')}
                   </Button>
                 </div>
 
                 {agents.length === 0 ? (
-                  <EmptyState icon={PackageCheck} title="No collection agents registered" />
+                  <EmptyState icon={PackageCheck} title={t('admin.noAgentsTitle')} />
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {agents.map((a) => (
@@ -696,17 +906,23 @@ export default function AdminDashboard() {
                         key={a._id}
                         className="p-4 rounded-2xl border border-emerald-100 bg-mint-50/40 space-y-2"
                       >
-                        <div className="flex items-center justify-between">
-                          <h4 className="font-bold text-slate-900">{a.name}</h4>
-                          <span className="text-[11px] font-semibold uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-forest-800">
-                            {a.availability || 'available'}
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="font-bold text-slate-900 truncate">{a.name}</h4>
+                          <span className="text-[11px] font-semibold uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-forest-800 shrink-0">
+                            {translateAvailability(a.availability || 'available')}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-600">{a.email}</p>
+                        <p className="text-xs text-slate-600 truncate">{a.email}</p>
                         <p className="text-xs text-slate-500">{a.phone}</p>
                         <div className="pt-2 border-t border-emerald-100 flex justify-between text-xs">
-                          <span>Completed: <strong>{a.completedPickupCount || 0}</strong></span>
-                          <span>Verified: <strong>{formatWeight(a.totalVerifiedWeight)}</strong></span>
+                          <span>
+                            {t('admin.completedCount')}{' '}
+                            <strong>{a.completedPickupCount || 0}</strong>
+                          </span>
+                          <span>
+                            {t('admin.verifiedCount')}{' '}
+                            <strong>{formatWeight(a.totalVerifiedWeight)}</strong>
+                          </span>
                         </div>
                       </div>
                     ))}
@@ -721,25 +937,25 @@ export default function AdminDashboard() {
             element={
               <Card className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="text-lg font-bold text-slate-900">User Management</h2>
+                  <h2 className="text-lg font-bold text-slate-900">{t('admin.usersTitle')}</h2>
                   <input
                     type="text"
                     value={userSearch}
                     onChange={(e) => setUserSearch(e.target.value)}
-                    placeholder="Search name, email, or role..."
-                    className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs w-64"
+                    placeholder={t('admin.searchUsersPh')}
+                    className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs w-full sm:w-64"
                   />
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-left">
+                  <table className="w-full min-w-[600px] text-sm text-left">
                     <thead>
                       <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                        <th className="py-2 pr-4">Name</th>
-                        <th className="py-2 pr-4">Email</th>
-                        <th className="py-2 pr-4">Role</th>
-                        <th className="py-2 pr-4">Status</th>
-                        <th className="py-2 text-right">Action</th>
+                        <th className="py-2 pr-4">{t('common.name')}</th>
+                        <th className="py-2 pr-4">{t('common.email')}</th>
+                        <th className="py-2 pr-4">{t('common.role')}</th>
+                        <th className="py-2 pr-4">{t('common.status')}</th>
+                        <th className="py-2 text-right">{t('common.action')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -747,7 +963,9 @@ export default function AdminDashboard() {
                         <tr key={u._id}>
                           <td className="py-2.5 pr-4 font-semibold text-slate-900">{u.name}</td>
                           <td className="py-2.5 pr-4 text-xs text-slate-600">{u.email}</td>
-                          <td className="py-2.5 pr-4 capitalize text-xs font-semibold">{u.role}</td>
+                          <td className="py-2.5 pr-4 text-xs font-semibold">
+                            {translateRole(u.role)}
+                          </td>
                           <td className="py-2.5 pr-4">
                             <span
                               className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
@@ -756,7 +974,9 @@ export default function AdminDashboard() {
                                   : 'bg-rose-50 text-rose-700'
                               }`}
                             >
-                              {u.accountStatus}
+                              {u.accountStatus === 'active'
+                                ? t('common.active')
+                                : t('common.inactive')}
                             </span>
                           </td>
                           <td className="py-2.5 text-right">
@@ -766,7 +986,9 @@ export default function AdminDashboard() {
                                 variant={u.accountStatus === 'active' ? 'danger' : 'secondary'}
                                 onClick={() => handleToggleUserStatus(u)}
                               >
-                                {u.accountStatus === 'active' ? 'Deactivate' : 'Activate'}
+                                {u.accountStatus === 'active'
+                                  ? t('admin.deactivate')
+                                  : t('admin.activate')}
                               </Button>
                             )}
                           </td>
@@ -784,12 +1006,8 @@ export default function AdminDashboard() {
             element={
               <Card className="space-y-4">
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900">
-                    Waste Category Rates &amp; Carbon Factors
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Adjust Eco-Points per kg and lifecycle kg CO2e saved per kg.
-                  </p>
+                  <h2 className="text-lg font-bold text-slate-900">{t('admin.categoriesTitle')}</h2>
+                  <p className="text-xs text-slate-500">{t('admin.categoriesSub')}</p>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -798,6 +1016,8 @@ export default function AdminDashboard() {
                       key={cat._id || cat.name}
                       category={cat}
                       onSave={handleUpdateCategory}
+                      t={t}
+                      translateCategory={translateCategory}
                     />
                   ))}
                 </div>
@@ -812,22 +1032,33 @@ export default function AdminDashboard() {
                 <Card className="flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <h2 className="text-lg font-bold text-slate-900">
-                      Platform Analytics &amp; Environmental Impact
+                      {t('admin.analyticsTitle')}
                     </h2>
-                    <p className="text-xs text-slate-500">
-                      Aggregated directly from verified pickup &amp; recycling intake records.
-                    </p>
+                    <p className="text-xs text-slate-500">{t('admin.analyticsSub')}</p>
                   </div>
                   <div className="flex items-center gap-4 text-xs">
                     <div className="flex items-center gap-1.5 text-forest-800 font-semibold">
                       <Leaf className="h-4 w-4 text-emerald-600" />
-                      <span>Total CO2 Saved: {formatCo2(overview.totalCo2Saved)}</span>
+                      <span>
+                        {t('admin.totalCo2Saved', { value: formatCo2(overview.totalCo2Saved) })}
+                      </span>
                     </div>
                   </div>
                 </Card>
 
                 <AnalyticsChartsPanel analytics={analytics} />
               </div>
+            }
+          />
+
+          <Route
+            path="notifications"
+            element={
+              <NotificationsPanel
+                notifications={notifications}
+                onMarkRead={handleMarkNotifRead}
+                onMarkAllRead={handleMarkAllRead}
+              />
             }
           />
         </Routes>
@@ -837,13 +1068,13 @@ export default function AdminDashboard() {
       <Modal
         open={Boolean(assignTarget)}
         onClose={() => setAssignTarget(null)}
-        title={`Assign Agent — ${assignTarget?.requestCode || ''}`}
+        title={t('admin.assignModalTitle', { code: assignTarget?.requestCode || '' })}
       >
         {assignTarget && (
           <form onSubmit={handleAssignSubmit} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Select Collection Agent
+                {t('admin.selectAgentLabel')}
               </label>
               <select
                 required
@@ -851,28 +1082,56 @@ export default function AdminDashboard() {
                 onChange={(e) => setSelectedAgentId(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
               >
-                <option value="">Choose an agent...</option>
+                <option value="">{t('admin.chooseAgentPh')}</option>
                 {agents.map((a) => (
                   <option key={a._id} value={a._id}>
-                    {a.name} ({a.availability || 'available'})
+                    {a.name} ({translateAvailability(a.availability || 'available')})
                   </option>
                 ))}
               </select>
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Dispatch Remarks
+                {t('admin.dispatchRemarks')}
               </label>
               <input
                 type="text"
                 value={assignRemarks}
                 onChange={(e) => setAssignRemarks(e.target.value)}
-                placeholder="Priority window or route instructions"
+                placeholder={t('admin.dispatchRemarksPh')}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
               />
             </div>
             <Button type="submit" className="w-full">
-              Confirm Assignment
+              {t('admin.confirmAssignment')}
+            </Button>
+          </form>
+        )}
+      </Modal>
+
+      {/* Reject Request Modal */}
+      <Modal
+        open={Boolean(rejectTarget)}
+        onClose={() => setRejectTarget(null)}
+        title={t('admin.rejectModalTitle', { code: rejectTarget?.requestCode || '' })}
+      >
+        {rejectTarget && (
+          <form onSubmit={handleRejectSubmit} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t('admin.rejectReasonLabel')}
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder={t('admin.rejectReasonPh')}
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+            <Button type="submit" variant="danger" loading={rejectSubmitting} className="w-full">
+              {t('admin.confirmRejectBtn')}
             </Button>
           </form>
         )}
@@ -882,13 +1141,13 @@ export default function AdminDashboard() {
       <Modal
         open={Boolean(intakeTarget)}
         onClose={() => setIntakeTarget(null)}
-        title={`Confirm Recycling Intake — ${intakeTarget?.requestCode || ''}`}
+        title={t('admin.intakeModalTitle', { code: intakeTarget?.requestCode || '' })}
       >
         {intakeTarget && (
           <form onSubmit={handleConfirmIntake} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Recycling Facility Name
+                {t('admin.facilityNameLabel')}
               </label>
               <input
                 type="text"
@@ -898,10 +1157,10 @@ export default function AdminDashboard() {
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Batch Number
+                  {t('admin.batchNumberLabel')}
                 </label>
                 <input
                   type="text"
@@ -913,7 +1172,7 @@ export default function AdminDashboard() {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Accepted Weight (kg)
+                  {t('admin.acceptedWeightLabel')}
                 </label>
                 <input
                   type="number"
@@ -927,17 +1186,19 @@ export default function AdminDashboard() {
               </div>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Notes</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t('common.notes')}
+              </label>
               <input
                 type="text"
                 value={intakeForm.notes}
                 onChange={(e) => setIntakeForm((f) => ({ ...f, notes: e.target.value }))}
-                placeholder="Quality check passed"
+                placeholder={t('admin.notesPh')}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
               />
             </div>
             <Button type="submit" className="w-full">
-              Record Intake &amp; Mark Recycled
+              {t('admin.recordIntakeBtn')}
             </Button>
           </form>
         )}
@@ -947,13 +1208,13 @@ export default function AdminDashboard() {
       <Modal
         open={agentModalOpen}
         onClose={() => setAgentModalOpen(false)}
-        title="Provision Collection Agent"
+        title={t('admin.provisionModalTitle')}
       >
         <form onSubmit={handleCreateAgent} className="space-y-3">
           <input
             type="text"
             required
-            placeholder="Full Name"
+            placeholder={t('auth.fullName')}
             value={newAgent.name}
             onChange={(e) => setNewAgent((a) => ({ ...a, name: e.target.value }))}
             className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
@@ -961,7 +1222,7 @@ export default function AdminDashboard() {
           <input
             type="email"
             required
-            placeholder="Email Address"
+            placeholder={t('auth.emailLabel')}
             value={newAgent.email}
             onChange={(e) => setNewAgent((a) => ({ ...a, email: e.target.value }))}
             className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
@@ -969,7 +1230,7 @@ export default function AdminDashboard() {
           <input
             type="text"
             required
-            placeholder="Phone Number"
+            placeholder={t('auth.phoneNumber')}
             value={newAgent.phone}
             onChange={(e) => setNewAgent((a) => ({ ...a, phone: e.target.value }))}
             className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
@@ -977,14 +1238,14 @@ export default function AdminDashboard() {
           <input
             type="text"
             required
-            placeholder="Dispatch Hub Address"
+            placeholder={t('admin.dispatchHubPh')}
             value={newAgent.address}
             onChange={(e) => setNewAgent((a) => ({ ...a, address: e.target.value }))}
             className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
           />
           <input
             type="text"
-            placeholder="Service Area"
+            placeholder={t('admin.serviceAreaPh')}
             value={newAgent.serviceArea}
             onChange={(e) => setNewAgent((a) => ({ ...a, serviceArea: e.target.value }))}
             className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
@@ -993,13 +1254,13 @@ export default function AdminDashboard() {
             type="password"
             required
             minLength={8}
-            placeholder="Temporary Password (min 8 chars)"
+            placeholder={t('admin.tempPasswordPh')}
             value={newAgent.password}
             onChange={(e) => setNewAgent((a) => ({ ...a, password: e.target.value }))}
             className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
           />
           <Button type="submit" className="w-full">
-            Create Agent Account
+            {t('admin.createAgentBtn')}
           </Button>
         </form>
       </Modal>
@@ -1007,7 +1268,7 @@ export default function AdminDashboard() {
   );
 }
 
-function CategoryConfigCard({ category, onSave }) {
+function CategoryConfigCard({ category, onSave, t, translateCategory }) {
   const [pts, setPts] = useState(String(category.pointsPerKg));
   const [co2, setCo2] = useState(String(category.carbonFactorPerKg));
   const [saving, setSaving] = useState(false);
@@ -1024,12 +1285,12 @@ function CategoryConfigCard({ category, onSave }) {
   return (
     <div className="p-4 rounded-2xl border border-emerald-100 bg-mint-50/40 space-y-3">
       <div className="flex items-center justify-between">
-        <h4 className="font-bold text-forest-900">{category.name}</h4>
-        <span className="text-[11px] text-slate-500">Active</span>
+        <h4 className="font-bold text-forest-900">{translateCategory(category.name)}</h4>
+        <span className="text-[11px] text-slate-500">{t('common.active')}</span>
       </div>
       <div className="grid grid-cols-2 gap-2 text-xs">
         <div>
-          <label className="block text-slate-500 mb-1">Points / kg</label>
+          <label className="block text-slate-500 mb-1">{t('admin.pointsPerKgLabel')}</label>
           <input
             type="number"
             min="0"
@@ -1039,7 +1300,7 @@ function CategoryConfigCard({ category, onSave }) {
           />
         </div>
         <div>
-          <label className="block text-slate-500 mb-1">CO2 Factor</label>
+          <label className="block text-slate-500 mb-1">{t('admin.co2FactorLabel')}</label>
           <input
             type="number"
             step="0.1"
@@ -1051,7 +1312,7 @@ function CategoryConfigCard({ category, onSave }) {
         </div>
       </div>
       <Button size="sm" variant="secondary" loading={saving} onClick={handleSave} className="w-full">
-        Save Rates
+        {t('admin.saveRates')}
       </Button>
     </div>
   );

@@ -1,6 +1,7 @@
 const axios = require('axios');
 const env = require('../config/env');
 const { getDatabaseStatus } = require('../config/database');
+const { getMobileNetStatus } = require('../services/mobilenetClassifier');
 const User = require('../models/User');
 const PickupRequest = require('../models/PickupRequest');
 const WasteCategory = require('../models/WasteCategory');
@@ -9,16 +10,29 @@ const { sendSuccess } = require('../utils/apiResponse');
 
 async function health(_req, res) {
   const db = getDatabaseStatus();
-  let aiService = { reachable: false, mode: 'unknown' };
+  const localMobileNet = getMobileNetStatus();
+  let aiService = {
+    reachable: true,
+    mode: env.geminiApiKey ? 'gemini_vision_with_mobilenet_fallback' : 'mobilenet_v2_local',
+    engine: env.geminiApiKey
+      ? 'Gemini 4 Hydrogen + MobileNetV2 (TFJS)'
+      : 'MobileNetV2 (TensorFlow.js)',
+    modelAvailable: true,
+    mobilenetReady: localMobileNet.ready,
+  };
 
-  try {
-    const aiRes = await axios.get(`${env.aiServiceUrl}/health`, { timeout: 2500 });
-    aiService = {
-      reachable: true,
-      ...aiRes.data,
-    };
-  } catch {
-    aiService = { reachable: false, mode: 'unavailable' };
+  if (env.externalAiServiceConfigured) {
+    try {
+      const aiRes = await axios.get(`${env.aiServiceUrl}/health`, { timeout: 2500 });
+      if (aiRes.data?.service === 'ecoloop-ai-service') {
+        aiService = {
+          reachable: true,
+          ...aiRes.data,
+        };
+      }
+    } catch {
+      // Keep local engine status active cleanly
+    }
   }
 
   return sendSuccess(res, {

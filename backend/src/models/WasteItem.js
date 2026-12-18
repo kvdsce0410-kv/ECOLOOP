@@ -36,8 +36,16 @@ const wasteItemSchema = new mongoose.Schema(
     },
     aiMode: {
       type: String,
-      enum: ['live_model', 'demo_simulated', 'model_not_configured', 'manual'],
+      enum: ['live_model', 'demo_simulated', 'model_not_configured', 'unrecognized_waste', 'manual'],
       default: 'manual',
+    },
+    detectedLabel: {
+      type: String,
+      default: '',
+    },
+    modelUsed: {
+      type: String,
+      default: '',
     },
     verifiedWeight: {
       type: Number,
@@ -58,4 +66,6 @@ const wasteItemSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-module.exports = mongoose.model('WasteItem', wasteItemSchema);
+const { createHybridModel } = require('../config/embeddedStore');
+
+module.exports = createHybridModel('WasteItem', mongoose.model('WasteItem', wasteItemSchema));

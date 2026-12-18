@@ -9,6 +9,16 @@ const { generateCode } = require('../utils/codeGenerator');
 const { awardPointsForVerifiedPickup } = require('./rewardService');
 const { createNotification } = require('./notificationService');
 
+function isSameCalendarDay(d1, d2) {
+  const a = new Date(d1);
+  const b = new Date(d2);
+  return (
+    a.getUTCFullYear() === b.getUTCFullYear() &&
+    a.getUTCMonth() === b.getUTCMonth() &&
+    a.getUTCDate() === b.getUTCDate()
+  );
+}
+
 async function createPickup({ citizenId, payload }) {
   const {
     wasteCategory,
@@ -20,11 +30,49 @@ async function createPickup({ citizenId, payload }) {
     lng,
     additionalInstructions = '',
     aiScanId = null,
+    idempotencyKey = null,
   } = payload;
 
   const parsedDate = new Date(pickupDate);
   if (Number.isNaN(parsedDate.getTime())) {
     throw new AppError('Invalid pickup date provided', 400);
+  }
+
+  if (idempotencyKey) {
+    const existingByKey = await PickupRequest.findOne({
+      citizenId,
+      idempotencyKey: String(idempotencyKey).trim(),
+    });
+    if (existingByKey) {
+      return existingByKey;
+    }
+  }
+
+  const normalizedAddress = String(address || '').trim().toLowerCase();
+  const activeStatuses = [
+    PICKUP_STATUS.REQUESTED,
+    PICKUP_STATUS.ACCEPTED,
+    PICKUP_STATUS.ASSIGNED,
+  ];
+  const recentWindow = new Date(Date.now() - 10 * 60 * 1000);
+  const existingActive = await PickupRequest.find({
+    citizenId,
+    wasteCategory,
+    timeSlot,
+    status: { $in: activeStatuses },
+    createdAt: { $gte: recentWindow },
+  });
+
+  const duplicateMatch = existingActive.find(
+    (p) =>
+      String(p.address || '').trim().toLowerCase() === normalizedAddress &&
+      isSameCalendarDay(p.pickupDate, parsedDate)
+  );
+  if (duplicateMatch) {
+    throw new AppError(
+      `An active pickup request (${duplicateMatch.requestCode}) already exists for this category, address, and time slot.`,
+      409
+    );
   }
 
   const requestCode = generateCode('PKP');
@@ -44,6 +92,7 @@ async function createPickup({ citizenId, payload }) {
     },
     additionalInstructions,
     aiScanId: aiScanId || null,
+    idempotencyKey: idempotencyKey ? String(idempotencyKey).trim() : null,
     status: PICKUP_STATUS.REQUESTED,
     trackingHistory: [
       {
@@ -64,6 +113,32 @@ async function createPickup({ citizenId, payload }) {
     );
   }
 
+  const [citizenUser, admins] = await Promise.all([
+    User.findById(citizenId).select('name').catch(() => null),
+    User.find({ role: 'admin', accountStatus: 'active' }).select('_id').catch(() => []),
+  ]);
+
+  const citizenName = citizenUser?.name || 'Citizen';
+
+  await Promise.all([
+    createNotification({
+      userId: citizenId,
+      title: 'Pickup Request Submitted',
+      message: `Your pickup request ${requestCode} (${wasteCategory}, ${timeSlot}) has been submitted and is awaiting coordinator review.`,
+      type: 'pickup',
+      relatedPickupId: pickup._id,
+    }),
+    ...admins.map((admin) =>
+      createNotification({
+        userId: admin._id,
+        title: 'New Pickup Request',
+        message: `${citizenName} submitted ${requestCode} (${wasteCategory}, ${timeSlot}) at ${address}.`,
+        type: 'pickup',
+        relatedPickupId: pickup._id,
+      })
+    ),
+  ]).catch(() => {});
+
   return pickup;
 }
 
@@ -75,6 +150,7 @@ async function assignAgent({ pickupId, agentId, adminUser, remarks = '' }) {
 
   if (
     pickup.status !== PICKUP_STATUS.REQUESTED &&
+    pickup.status !== PICKUP_STATUS.ACCEPTED &&
     pickup.status !== PICKUP_STATUS.ASSIGNED
   ) {
     throw new AppError(
@@ -120,7 +196,7 @@ async function assignAgent({ pickupId, agentId, adminUser, remarks = '' }) {
     { upsert: true, new: true }
   );
 
-  await Promise.all([
+  const notifications = [
     createNotification({
       userId: pickup.citizenId,
       title: 'Collection Agent Assigned',
@@ -131,11 +207,25 @@ async function assignAgent({ pickupId, agentId, adminUser, remarks = '' }) {
     createNotification({
       userId: agentUser._id,
       title: 'New Pickup Assigned',
-      message: `Pickup ${pickup.requestCode} (${pickup.wasteCategory}, ~${pickup.estimatedWeight} kg) assigned to you.`,
+      message: `Pickup ${pickup.requestCode} (${pickup.wasteCategory}, ${pickup.address}) assigned to you for ${pickup.timeSlot}.`,
       type: 'pickup',
       relatedPickupId: pickup._id,
     }),
-  ]);
+  ];
+
+  if (previousAgentId && previousAgentId !== agentId.toString()) {
+    notifications.push(
+      createNotification({
+        userId: previousAgentId,
+        title: 'Pickup Reassigned',
+        message: `Pickup ${pickup.requestCode} has been reassigned to another collection agent.`,
+        type: 'pickup',
+        relatedPickupId: pickup._id,
+      })
+    );
+  }
+
+  await Promise.all(notifications);
 
   return PickupRequest.findById(pickup._id)
     .populate('citizenId', 'name email phone address')
@@ -237,15 +327,30 @@ async function verifyCollection({ pickupId, agentUser, payload }) {
     await collector.save();
   }
 
-  await createNotification({
-    userId: pickup.citizenId,
-    title: 'Pickup Collected & Verified',
-    message: `Pickup ${pickup.requestCode} verified (${verifiedWeight.toFixed(
-      2
-    )} kg ${verifiedCategory}). Receipt ${receiptId} issued.`,
-    type: 'verification',
-    relatedPickupId: pickup._id,
-  });
+  const admins = await User.find({ role: 'admin', accountStatus: 'active' })
+    .select('_id')
+    .catch(() => []);
+
+  await Promise.all([
+    createNotification({
+      userId: pickup.citizenId,
+      title: 'Pickup Collected & Verified',
+      message: `Pickup ${pickup.requestCode} verified (${verifiedCategory}). ${rewardResult.pointsAwarded} Eco-Points credited. Receipt ${receiptId} issued.`,
+      type: 'verification',
+      relatedPickupId: pickup._id,
+    }),
+    ...admins.map((admin) =>
+      createNotification({
+        userId: admin._id,
+        title: 'Collection Verified — Ready for MRF Intake',
+        message: `Agent ${agentUser.name} verified ${pickup.requestCode} (${verifiedCategory}, ${verifiedWeight.toFixed(
+          2
+        )} kg).`,
+        type: 'verification',
+        relatedPickupId: pickup._id,
+      })
+    ),
+  ]).catch(() => {});
 
   const populated = await PickupRequest.findById(pickup._id)
     .populate('citizenId', 'name email phone address')
@@ -311,13 +416,29 @@ async function confirmRecyclingIntake({ pickupId, adminUser, payload }) {
 
   await pickup.save();
 
-  await createNotification({
-    userId: pickup.citizenId,
-    title: 'Waste Recycled Successfully',
-    message: `Your pickup ${pickup.requestCode} has completed processing at ${intake.facilityName} (${intake.intakeCode}).`,
-    type: 'pickup',
-    relatedPickupId: pickup._id,
-  });
+  const notifyPromises = [
+    createNotification({
+      userId: pickup.citizenId,
+      title: 'Waste Recycled Successfully',
+      message: `Your pickup ${pickup.requestCode} has completed processing at ${intake.facilityName} (${intake.intakeCode}).`,
+      type: 'pickup',
+      relatedPickupId: pickup._id,
+    }),
+  ];
+
+  if (pickup.assignedAgentId) {
+    notifyPromises.push(
+      createNotification({
+        userId: pickup.assignedAgentId,
+        title: 'Pickup Processing Completed',
+        message: `Your collected pickup ${pickup.requestCode} passed MRF intake (${intake.intakeCode}).`,
+        type: 'pickup',
+        relatedPickupId: pickup._id,
+      })
+    );
+  }
+
+  await Promise.all(notifyPromises).catch(() => {});
 
   return { pickup, intake };
 }
@@ -326,6 +447,20 @@ async function updatePickupStatusControlled({ pickupId, newStatus, adminUser, re
   const pickup = await PickupRequest.findById(pickupId);
   if (!pickup) {
     throw new AppError('Pickup request not found', 404);
+  }
+
+  if (adminUser.role === 'agent') {
+    const isAssignedAgent =
+      pickup.assignedAgentId && pickup.assignedAgentId.toString() === adminUser._id.toString();
+    if (!isAssignedAgent) {
+      throw new AppError('You are not assigned to update this pickup request', 403);
+    }
+    if (newStatus !== PICKUP_STATUS.REJECTED) {
+      throw new AppError(
+        'Agents must use collection verification to complete pickups or report a rejection.',
+        403
+      );
+    }
   }
 
   const allowedNext = VALID_STATUS_TRANSITIONS[pickup.status] || [];
@@ -355,6 +490,10 @@ async function updatePickupStatusControlled({ pickupId, newStatus, adminUser, re
 
   const previousStatus = pickup.status;
   pickup.status = newStatus;
+  if (newStatus === PICKUP_STATUS.REJECTED) {
+    pickup.rejectionReason = String(remarks || 'Rejected during review').trim();
+  }
+
   pickup.trackingHistory.push({
     previousStatus,
     newStatus,
@@ -365,7 +504,71 @@ async function updatePickupStatusControlled({ pickupId, newStatus, adminUser, re
   });
 
   await pickup.save();
-  return pickup;
+
+  const notifyPromises = [];
+
+  if (newStatus === PICKUP_STATUS.ACCEPTED) {
+    notifyPromises.push(
+      createNotification({
+        userId: pickup.citizenId,
+        title: 'Pickup Request Accepted',
+        message: `Your pickup request ${pickup.requestCode} has been accepted by EcoLoop operations and is pending agent assignment.`,
+        type: 'pickup',
+        relatedPickupId: pickup._id,
+      })
+    );
+  } else if (newStatus === PICKUP_STATUS.REJECTED) {
+    if (pickup.assignedAgentId) {
+      await Collector.updateOne(
+        { userId: pickup.assignedAgentId },
+        { $pull: { assignedPickupIds: pickup._id } }
+      );
+      if (adminUser.role === 'admin') {
+        notifyPromises.push(
+          createNotification({
+            userId: pickup.assignedAgentId,
+            title: 'Pickup Cancelled / Rejected',
+            message: `Pickup ${pickup.requestCode} was cancelled/rejected (${pickup.rejectionReason}).`,
+            type: 'pickup',
+            relatedPickupId: pickup._id,
+          })
+        );
+      }
+    }
+
+    if (adminUser.role === 'agent') {
+      const admins = await User.find({ role: 'admin', accountStatus: 'active' })
+        .select('_id')
+        .catch(() => []);
+      admins.forEach((admin) => {
+        notifyPromises.push(
+          createNotification({
+            userId: admin._id,
+            title: 'Pickup Flagged / Rejected by Agent',
+            message: `Agent ${adminUser.name} marked ${pickup.requestCode} as Rejected: ${pickup.rejectionReason}`,
+            type: 'pickup',
+            relatedPickupId: pickup._id,
+          })
+        );
+      });
+    }
+
+    notifyPromises.push(
+      createNotification({
+        userId: pickup.citizenId,
+        title: 'Pickup Request Rejected',
+        message: `Your pickup request ${pickup.requestCode} could not be fulfilled: ${pickup.rejectionReason}`,
+        type: 'pickup',
+        relatedPickupId: pickup._id,
+      })
+    );
+  }
+
+  await Promise.all(notifyPromises).catch(() => {});
+
+  return PickupRequest.findById(pickup._id)
+    .populate('citizenId', 'name email phone address')
+    .populate('assignedAgentId', 'name email phone');
 }
 
 module.exports = {

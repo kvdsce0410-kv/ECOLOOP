@@ -40,7 +40,12 @@ async function calculateRewardMetrics(categoryName, verifiedWeight) {
  * Executes fn(session) inside a MongoDB transaction when running on a replica set,
  * falling back cleanly to standalone execution when transactions are unsupported.
  */
+const { isEmbeddedStoreActive } = require('../config/embeddedStore');
+
 async function runWithOptionalTransaction(fn) {
+  if (isEmbeddedStoreActive() || mongoose.connection.readyState !== 1) {
+    return fn(null);
+  }
   const session = await mongoose.startSession();
   try {
     let result;

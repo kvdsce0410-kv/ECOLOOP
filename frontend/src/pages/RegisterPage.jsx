@@ -4,10 +4,13 @@ import PublicNavbar from '../components/layout/PublicNavbar';
 import Card from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import Alert from '../components/ui/Alert';
+import AddressAutocompleteInput from '../components/ui/AddressAutocompleteInput';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { extractErrorMessage } from '../utils/formatters';
 
 export default function RegisterPage() {
+  const { t } = useLanguage();
   const [form, setForm] = useState({
     name: '',
     email: '',
@@ -30,11 +33,11 @@ export default function RegisterPage() {
     setError('');
 
     if (form.password.length < 8) {
-      setError('Password must be at least 8 characters long.');
+      setError(t('auth.passwordMinErr'));
       return;
     }
     if (form.password !== form.confirmPassword) {
-      setError('Password and Confirm Password do not match.');
+      setError(t('auth.passwordMatchErr'));
       return;
     }
 
@@ -48,9 +51,11 @@ export default function RegisterPage() {
         role: form.role,
         password: form.password,
       });
-      navigate(user.role === 'agent' ? '/agent' : '/citizen');
+      if (user.role === 'admin') navigate('/admin');
+      else if (user.role === 'agent') navigate('/agent');
+      else navigate('/citizen');
     } catch (err) {
-      setError(extractErrorMessage(err, 'Registration failed. Please check your details.'));
+      setError(extractErrorMessage(err, t('auth.regFailedFallback')));
     } finally {
       setSubmitting(false);
     }
@@ -60,13 +65,11 @@ export default function RegisterPage() {
     <div className="min-h-screen flex flex-col bg-mint-50">
       <PublicNavbar />
 
-      <div className="flex-1 flex items-center justify-center px-4 py-10">
-        <Card padding="p-7" className="w-full max-w-lg">
+      <div className="flex-1 flex items-center justify-center px-4 py-8 sm:py-10">
+        <Card padding="p-5 sm:p-7" className="w-full max-w-lg">
           <div className="text-center mb-6">
-            <h1 className="text-2xl font-bold text-forest-950">Create Your EcoLoop Account</h1>
-            <p className="text-sm text-slate-500 mt-1">
-              Join as a Citizen to recycle &amp; earn rewards, or register as a Collection Agent.
-            </p>
+            <h1 className="text-2xl font-bold text-forest-950">{t('auth.registerTitle')}</h1>
+            <p className="text-sm text-slate-500 mt-1">{t('auth.registerSub')}</p>
           </div>
 
           {error && (
@@ -76,37 +79,37 @@ export default function RegisterPage() {
           )}
 
           {backendStatus.checked && (!backendStatus.online || !backendStatus.dbConnected) && (
-            <Alert type="warning" title="Database / Backend Not Ready" className="mb-4">
-              {!backendStatus.online
-                ? 'Backend API is offline. Start the Express server or use Demo Mode on the Login page.'
-                : 'Backend is running, but MongoDB is disconnected. Check backend/.env MONGODB_URI or use Demo Mode on the Login page.'}
+            <Alert type="warning" title={t('auth.dbNotReadyTitle')} className="mb-4">
+              {!backendStatus.online ? t('auth.backendOfflineMsg') : t('auth.mongoOfflineMsg')}
             </Alert>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {t('auth.fullName')}
+                </label>
                 <input
                   type="text"
                   required
                   value={form.name}
                   onChange={(e) => updateField('name', e.target.value)}
-                  placeholder="Aarav Sharma"
+                  placeholder={t('auth.fullNamePh')}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Phone Number
+                  {t('auth.phoneNumber')}
                 </label>
                 <input
                   type="tel"
                   required
                   value={form.phone}
                   onChange={(e) => updateField('phone', e.target.value)}
-                  placeholder="+91 9876543210"
+                  placeholder={t('auth.phonePh')}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
@@ -115,86 +118,86 @@ export default function RegisterPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Email Address
+                  {t('auth.emailLabel')}
                 </label>
                 <input
                   type="email"
                   required
                   value={form.email}
                   onChange={(e) => updateField('email', e.target.value)}
-                  placeholder="aarav@example.com"
+                  placeholder={t('auth.emailPh')}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Account Role
+                  {t('auth.accountRole')}
                 </label>
                 <select
                   value={form.role}
                   onChange={(e) => updateField('role', e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 >
-                  <option value="citizen">Citizen</option>
-                  <option value="agent">Collection Agent</option>
+                  <option value="citizen">{t('roles.citizen')}</option>
+                  <option value="agent">{t('roles.agent')}</option>
+                  <option value="admin">{t('roles.admin')}</option>
                 </select>
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Address</label>
-              <input
-                type="text"
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t('auth.addressLabel')}
+              </label>
+              <AddressAutocompleteInput
                 required
                 value={form.address}
-                onChange={(e) => updateField('address', e.target.value)}
-                placeholder="Street, Locality, City"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                onChange={(val) => updateField('address', val)}
+                placeholder={t('auth.addressPh')}
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Password</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {t('auth.passwordLabel')}
+                </label>
                 <input
                   type="password"
                   required
                   value={form.password}
                   onChange={(e) => updateField('password', e.target.value)}
-                  placeholder="Min. 8 characters"
+                  placeholder={t('auth.passwordPh')}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Confirm Password
+                  {t('auth.confirmPassword')}
                 </label>
                 <input
                   type="password"
                   required
                   value={form.confirmPassword}
                   onChange={(e) => updateField('confirmPassword', e.target.value)}
-                  placeholder="Repeat password"
+                  placeholder={t('auth.confirmPasswordPh')}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
             </div>
 
-            <p className="text-[11px] text-slate-500">
-              Note: Administrator accounts cannot be self-registered publicly and are provisioned
-              securely by system administration.
-            </p>
+            <p className="text-[11px] text-slate-500">{t('auth.roleRedirectNote')}</p>
 
             <Button type="submit" loading={submitting} className="w-full">
-              Create Account
+              {t('auth.createAccount')}
             </Button>
           </form>
 
           <p className="text-center text-sm text-slate-600 mt-5">
-            Already registered?{' '}
+            {t('auth.alreadyRegistered')}{' '}
             <Link to="/login" className="font-semibold text-forest-700 hover:underline">
-              Sign in
+              {t('auth.signInLink')}
             </Link>
           </p>
         </Card>

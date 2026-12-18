@@ -23,6 +23,7 @@ const createPickupValidator = [
     .isFloat({ min: -180, max: 180 })
     .withMessage('Valid longitude (-180 to 180) is required'),
   body('additionalInstructions').optional().isString().isLength({ max: 400 }),
+  body('idempotencyKey').optional({ nullable: true }).isString().isLength({ max: 100 }),
 ];
 
 const assignAgentValidator = [

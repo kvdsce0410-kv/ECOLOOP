@@ -41,4 +41,6 @@ const wasteCategorySchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-module.exports = mongoose.model('WasteCategory', wasteCategorySchema);
+const { createHybridModel } = require('../config/embeddedStore');
+
+module.exports = createHybridModel('WasteCategory', mongoose.model('WasteCategory', wasteCategorySchema));

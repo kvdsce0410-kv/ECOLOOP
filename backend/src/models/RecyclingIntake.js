@@ -57,4 +57,6 @@ const recyclingIntakeSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-module.exports = mongoose.model('RecyclingIntake', recyclingIntakeSchema);
+const { createHybridModel } = require('../config/embeddedStore');
+
+module.exports = createHybridModel('RecyclingIntake', mongoose.model('RecyclingIntake', recyclingIntakeSchema));

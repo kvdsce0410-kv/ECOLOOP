@@ -2,22 +2,26 @@ import { Bell, CheckCheck } from 'lucide-react';
 import Card from '../../components/ui/Card';
 import Button from '../../components/ui/Button';
 import EmptyState from '../../components/ui/EmptyState';
+import { useLanguage } from '../../context/LanguageContext';
 import { formatDateTime } from '../../utils/formatters';
 
 export default function NotificationsPanel({ notifications = [], onMarkRead, onMarkAllRead }) {
+  const { t } = useLanguage();
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
     <Card className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-slate-900">Notifications</h2>
-          <p className="text-xs text-slate-500">{unreadCount} unread updates</p>
+          <h2 className="text-lg font-bold text-slate-900">{t('notifications.title')}</h2>
+          <p className="text-xs text-slate-500">
+            {t('notifications.unreadCount', { count: unreadCount })}
+          </p>
         </div>
         {unreadCount > 0 && onMarkAllRead && (
           <Button size="sm" variant="secondary" onClick={onMarkAllRead}>
             <CheckCheck className="h-4 w-4" />
-            Mark All Read
+            {t('notifications.markAllRead')}
           </Button>
         )}
       </div>
@@ -25,8 +29,8 @@ export default function NotificationsPanel({ notifications = [], onMarkRead, onM
       {notifications.length === 0 ? (
         <EmptyState
           icon={Bell}
-          title="No notifications yet"
-          description="Updates about pickup assignments, weight verification, and Eco-Points will appear here."
+          title={t('notifications.emptyTitle')}
+          description={t('notifications.emptyDesc')}
         />
       ) : (
         <div className="space-y-2.5">
@@ -34,20 +38,23 @@ export default function NotificationsPanel({ notifications = [], onMarkRead, onM
             <div
               key={n._id}
               className={`p-3.5 rounded-xl border transition-colors ${
-                n.read
-                  ? 'bg-white border-slate-100'
-                  : 'bg-mint-50 border-emerald-200'
+                n.read ? 'bg-white border-slate-100' : 'bg-mint-50 border-emerald-200'
               }`}
             >
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-0.5">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-3">
+                <div className="space-y-0.5 min-w-0">
                   <p className="text-sm font-semibold text-slate-900">{n.title}</p>
                   <p className="text-xs text-slate-600">{n.message}</p>
                   <p className="text-[11px] text-slate-400">{formatDateTime(n.createdAt)}</p>
                 </div>
                 {!n.read && onMarkRead && (
-                  <Button size="sm" variant="ghost" onClick={() => onMarkRead(n._id)}>
-                    Mark Read
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="self-start shrink-0"
+                    onClick={() => onMarkRead(n._id)}
+                  >
+                    {t('notifications.markRead')}
                   </Button>
                 )}
               </div>

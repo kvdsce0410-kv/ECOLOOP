@@ -17,24 +17,33 @@ export function AuthProvider({ children }) {
   const [backendStatus, setBackendStatus] = useState({ checked: false, online: false, aiOnline: false });
   const [loading, setLoading] = useState(true);
 
+  const checkBackendHealth = async (retries = 2) => {
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const healthRes = await api.get('/health');
+        const nextStatus = {
+          checked: true,
+          online: true,
+          dbConnected: Boolean(healthRes.data?.data?.database?.connected),
+          aiOnline: Boolean(healthRes.data?.data?.aiService?.reachable),
+        };
+        setBackendStatus(nextStatus);
+        return nextStatus;
+      } catch {
+        if (attempt < retries) {
+          await new Promise((r) => setTimeout(r, 900));
+        }
+      }
+    }
+    const offlineStatus = { checked: true, online: false, dbConnected: false, aiOnline: false };
+    setBackendStatus(offlineStatus);
+    return offlineStatus;
+  };
+
   useEffect(() => {
     let active = true;
     async function bootstrap() {
-      try {
-        const healthRes = await api.get('/health');
-        if (active) {
-          setBackendStatus({
-            checked: true,
-            online: true,
-            dbConnected: Boolean(healthRes.data?.data?.database?.connected),
-            aiOnline: Boolean(healthRes.data?.data?.aiService?.reachable),
-          });
-        }
-      } catch {
-        if (active) {
-          setBackendStatus({ checked: true, online: false, dbConnected: false, aiOnline: false });
-        }
-      }
+      await checkBackendHealth(2);
 
       const token = localStorage.getItem('ecoloop_token');
       const savedMode = localStorage.getItem('ecoloop_mode') || 'live';
@@ -56,8 +65,15 @@ export function AuthProvider({ children }) {
       if (active) setLoading(false);
     }
     bootstrap();
+
+    const handleFocus = () => {
+      checkBackendHealth(0);
+    };
+    window.addEventListener('focus', handleFocus);
+
     return () => {
       active = false;
+      window.removeEventListener('focus', handleFocus);
     };
   }, []);
 

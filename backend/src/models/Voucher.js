@@ -48,4 +48,6 @@ const voucherSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-module.exports = mongoose.model('Voucher', voucherSchema);
+const { createHybridModel } = require('../config/embeddedStore');
+
+module.exports = createHybridModel('Voucher', mongoose.model('Voucher', voucherSchema));

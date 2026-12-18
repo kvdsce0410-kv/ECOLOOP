@@ -8,11 +8,15 @@ async function classify(req, res, next) {
       citizenId: req.user._id,
     });
 
+    let message = 'Waste image classified successfully';
+    if (result.mode === 'model_not_configured') {
+      message = 'AI model is not configured on the classification service';
+    } else if (result.mode === 'unrecognized_waste') {
+      message = 'No recognizable waste material detected in the image';
+    }
+
     return sendSuccess(res, {
-      message:
-        result.mode === 'model_not_configured'
-          ? 'AI model is not configured on the classification service'
-          : 'Waste image classified successfully',
+      message,
       data: result,
     });
   } catch (err) {

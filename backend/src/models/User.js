@@ -81,4 +81,6 @@ const userSchema = new mongoose.Schema(
   }
 );
 
-module.exports = mongoose.model('User', userSchema);
+const { createHybridModel } = require('../config/embeddedStore');
+
+module.exports = createHybridModel('User', mongoose.model('User', userSchema));

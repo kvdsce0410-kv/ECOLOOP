@@ -78,4 +78,6 @@ rewardTransactionSchema.index(
   }
 );
 
-module.exports = mongoose.model('RewardTransaction', rewardTransactionSchema);
+const { createHybridModel } = require('../config/embeddedStore');
+
+module.exports = createHybridModel('RewardTransaction', mongoose.model('RewardTransaction', rewardTransactionSchema));

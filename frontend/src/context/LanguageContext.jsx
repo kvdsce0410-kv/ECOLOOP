@@ -1,62 +1,65 @@
-import { createContext, useContext, useEffect, useState } from 'react';
-import en from '../i18n/locales/en';
-import hi from '../i18n/locales/hi';
-import kn from '../i18n/locales/kn';
-import ta from '../i18n/locales/ta';
-import es from '../i18n/locales/es';
+import { createContext, useCallback, useContext } from 'react';
+import { I18nextProvider, useTranslation } from 'react-i18next';
+import i18n, { SUPPORTED_LANGUAGES } from '../i18n';
 
-const DICTIONARIES = { en, hi, kn, ta, es };
+export { SUPPORTED_LANGUAGES };
 
-export const SUPPORTED_LANGUAGES = [
-  { code: 'en', label: 'English', nativeLabel: 'English' },
-  { code: 'hi', label: 'Hindi', nativeLabel: 'हिन्दी' },
-  { code: 'kn', label: 'Kannada', nativeLabel: 'ಕನ್ನಡ' },
-  { code: 'ta', label: 'Tamil', nativeLabel: 'தமிழ்' },
-  { code: 'es', label: 'Spanish', nativeLabel: 'Español' },
-];
-
+const SUPPORTED_CODES = new Set(SUPPORTED_LANGUAGES.map((item) => item.code));
 const LanguageContext = createContext(null);
 
-function resolvePath(obj, path) {
-  return path.split('.').reduce((acc, part) => (acc && acc[part] !== undefined ? acc[part] : undefined), obj);
-}
+function LanguageBridge({ children }) {
+  const { t: i18nT, i18n: i18nInstance } = useTranslation();
+  const lang = SUPPORTED_CODES.has(i18nInstance.language) ? i18nInstance.language : 'en';
 
-export function LanguageProvider({ children }) {
-  const [lang, setLangState] = useState(() => {
-    const saved = localStorage.getItem('ecoloop_lang');
-    return saved && DICTIONARIES[saved] ? saved : 'en';
-  });
+  const setLang = useCallback(
+    (nextLang) => {
+      if (SUPPORTED_CODES.has(nextLang)) {
+        i18nInstance.changeLanguage(nextLang);
+      }
+    },
+    [i18nInstance]
+  );
 
-  useEffect(() => {
-    localStorage.setItem('ecoloop_lang', lang);
-    document.documentElement.lang = lang;
-  }, [lang]);
+  const t = useCallback(
+    (key, vars = {}) => i18nT(key, vars),
+    [i18nT]
+  );
 
-  const setLang = (nextLang) => {
-    if (DICTIONARIES[nextLang]) {
-      setLangState(nextLang);
-    }
-  };
+  const translateCategory = useCallback(
+    (name) => {
+      if (!name) return '';
+      const translated = i18nT(`categories.${name}.name`);
+      return translated === `categories.${name}.name` ? name : translated;
+    },
+    [i18nT]
+  );
 
-  const t = (key, vars = {}) => {
-    const dict = DICTIONARIES[lang] || en;
-    let value = resolvePath(dict, key);
-    if (value === undefined) {
-      value = resolvePath(en, key);
-    }
-    if (typeof value !== 'string') {
-      return value !== undefined ? value : key;
-    }
-    return Object.entries(vars).reduce(
-      (str, [varKey, varVal]) => str.replace(new RegExp(`\\{${varKey}\\}`, 'g'), String(varVal ?? '')),
-      value
-    );
-  };
+  const translateStatus = useCallback(
+    (status) => {
+      if (!status) return '';
+      const translated = i18nT(`statuses.${status}`);
+      return translated === `statuses.${status}` ? status : translated;
+    },
+    [i18nT]
+  );
 
-  const translateCategory = (name) => t(`categories.${name}.name`) || name;
-  const translateStatus = (status) => t(`statuses.${status}`) || status;
-  const translateRole = (role) => t(`roles.${role}`) || role;
-  const translateAvailability = (avail) => t(`availability.${avail}`) || avail;
+  const translateRole = useCallback(
+    (role) => {
+      if (!role) return '';
+      const translated = i18nT(`roles.${role}`);
+      return translated === `roles.${role}` ? role : translated;
+    },
+    [i18nT]
+  );
+
+  const translateAvailability = useCallback(
+    (avail) => {
+      if (!avail) return '';
+      const translated = i18nT(`availability.${avail}`);
+      return translated === `availability.${avail}` ? avail : translated;
+    },
+    [i18nT]
+  );
 
   return (
     <LanguageContext.Provider
@@ -73,6 +76,14 @@ export function LanguageProvider({ children }) {
     >
       {children}
     </LanguageContext.Provider>
+  );
+}
+
+export function LanguageProvider({ children }) {
+  return (
+    <I18nextProvider i18n={i18n}>
+      <LanguageBridge>{children}</LanguageBridge>
+    </I18nextProvider>
   );
 }
 

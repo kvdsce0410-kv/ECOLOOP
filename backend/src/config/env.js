@@ -1,4 +1,5 @@
 require('dotenv').config();
+const { getOrCreateJwtSecret } = require('./embeddedStore');
 
 const isTest = process.env.NODE_ENV === 'test';
 
@@ -9,17 +10,13 @@ const env = {
   mongodbUri: process.env.MONGODB_URI || '',
   jwtSecret:
     process.env.JWT_SECRET ||
-    (isTest ? 'ecoloop-test-only-jwt-secret-key-2026' : ''),
+    (isTest ? 'ecoloop-test-only-jwt-secret-key-2026' : getOrCreateJwtSecret()),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   corsOrigin: process.env.CORS_ORIGIN || '*',
   aiServiceUrl: process.env.AI_SERVICE_URL || 'http://127.0.0.1:8000',
+  externalAiServiceConfigured: Boolean(process.env.AI_SERVICE_URL),
+  geminiApiKey: process.env.GEMINI_API_KEY || '',
+  confidenceThreshold: Number(process.env.CONFIDENCE_THRESHOLD || 0.45),
 };
-
-if (!env.jwtSecret && !isTest) {
-  // Never hardcode a production secret; warn loudly if missing in non-test environments.
-  console.warn(
-    '[EcoLoop Config] WARNING: JWT_SECRET is not set in environment variables. Auth token signing/verification will fail until configured.'
-  );
-}
 
 module.exports = env;

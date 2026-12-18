@@ -1,44 +1,70 @@
-import { CheckCircle2, Circle } from 'lucide-react';
-import { PICKUP_STATUSES } from '../../utils/constants';
+import { AlertCircle, CheckCircle2, Circle } from 'lucide-react';
+import { useLanguage } from '../../context/LanguageContext';
 import { formatDateTime } from '../../utils/formatters';
 
-export default function PickupTimeline({ status, trackingHistory = [] }) {
-  const currentIdx = PICKUP_STATUSES.indexOf(status);
+export default function PickupTimeline({ status, trackingHistory = [], rejectionReason = '' }) {
+  const { t, translateStatus, translateRole } = useLanguage();
+  const hasAcceptedStage =
+    status === 'Accepted' || trackingHistory.some((h) => h.newStatus === 'Accepted');
+  const progressStages = hasAcceptedStage
+    ? ['Requested', 'Accepted', 'Assigned', 'Collected', 'Recycled']
+    : ['Requested', 'Assigned', 'Collected', 'Recycled'];
+
+  const currentIdx = progressStages.indexOf(status);
+  const lastRejection = [...trackingHistory].reverse().find((h) => h.newStatus === 'Rejected');
+  const reasonText = rejectionReason || lastRejection?.remarks || '';
 
   return (
     <div className="space-y-5">
-      {/* 4-Stage Progress Bar */}
-      <div className="grid grid-cols-4 gap-2">
-        {PICKUP_STATUSES.map((stage, idx) => {
-          const done = idx <= currentIdx;
-          return (
-            <div key={stage} className="flex flex-col items-center text-center">
-              <div
-                className={`h-8 w-8 rounded-full flex items-center justify-center border ${
-                  done
-                    ? 'bg-emerald-600 border-emerald-600 text-white'
-                    : 'bg-white border-slate-300 text-slate-400'
-                }`}
-              >
-                {done ? <CheckCircle2 className="h-4 w-4" /> : <Circle className="h-4 w-4" />}
+      {status === 'Rejected' ? (
+        <div className="flex items-start gap-3 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900">
+          <AlertCircle className="h-5 w-5 text-rose-600 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <p className="text-sm font-bold">{t('timeline.rejectedTitle')}</p>
+            {reasonText && (
+              <p className="text-xs text-rose-800">
+                {t('timeline.rejectedReason', { reason: reasonText })}
+              </p>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div
+          className={`grid gap-2 ${
+            progressStages.length === 5 ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2 sm:grid-cols-4'
+          }`}
+        >
+          {progressStages.map((stage, idx) => {
+            const done = currentIdx >= 0 && idx <= currentIdx;
+            return (
+              <div key={stage} className="flex flex-col items-center text-center">
+                <div
+                  className={`h-8 w-8 rounded-full flex items-center justify-center border ${
+                    done
+                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                      : 'bg-white border-slate-300 text-slate-400'
+                  }`}
+                >
+                  {done ? <CheckCircle2 className="h-4 w-4" /> : <Circle className="h-4 w-4" />}
+                </div>
+                <span
+                  className={`text-xs font-semibold mt-1.5 ${
+                    done ? 'text-forest-800' : 'text-slate-400'
+                  }`}
+                >
+                  {translateStatus(stage)}
+                </span>
               </div>
-              <span
-                className={`text-xs font-semibold mt-1.5 ${
-                  done ? 'text-forest-800' : 'text-slate-400'
-                }`}
-              >
-                {stage}
-              </span>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Audit History */}
       {trackingHistory.length > 0 && (
         <div className="border-t border-slate-100 pt-4 space-y-3">
           <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            Status Audit Trail
+            {t('timeline.auditTrail')}
           </p>
           <div className="space-y-2.5">
             {trackingHistory.map((entry, idx) => (
@@ -46,17 +72,25 @@ export default function PickupTimeline({ status, trackingHistory = [] }) {
                 key={`${entry.newStatus}-${idx}`}
                 className="flex items-start gap-3 text-xs bg-mint-50/60 p-3 rounded-xl border border-emerald-100"
               >
-                <div className="h-2 w-2 rounded-full bg-emerald-600 mt-1.5 shrink-0" />
+                <div
+                  className={`h-2 w-2 rounded-full mt-1.5 shrink-0 ${
+                    entry.newStatus === 'Rejected' ? 'bg-rose-600' : 'bg-emerald-600'
+                  }`}
+                />
                 <div className="flex-1 min-w-0">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold text-slate-800">
-                      {entry.previousStatus ? `${entry.previousStatus} → ${entry.newStatus}` : entry.newStatus}
+                      {entry.previousStatus
+                        ? `${translateStatus(entry.previousStatus)} → ${translateStatus(
+                            entry.newStatus
+                          )}`
+                        : translateStatus(entry.newStatus)}
                     </span>
                     <span className="text-slate-500">{formatDateTime(entry.timestamp)}</span>
                   </div>
                   {entry.remarks && <p className="text-slate-600 mt-0.5">{entry.remarks}</p>}
-                  <p className="text-[11px] text-slate-400 mt-0.5 capitalize">
-                    Updated by {entry.updatedByRole}
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    {t('timeline.updatedBy', { role: translateRole(entry.updatedByRole) })}
                   </p>
                 </div>
               </div>

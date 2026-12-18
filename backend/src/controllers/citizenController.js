@@ -43,7 +43,9 @@ async function getDashboard(req, res, next) {
     const [activePickups, recentPickups, unreadNotifications] = await Promise.all([
       PickupRequest.countDocuments({
         citizenId,
-        status: { $in: [PICKUP_STATUS.REQUESTED, PICKUP_STATUS.ASSIGNED] },
+        status: {
+          $in: [PICKUP_STATUS.REQUESTED, PICKUP_STATUS.ACCEPTED, PICKUP_STATUS.ASSIGNED],
+        },
       }),
       PickupRequest.find({ citizenId })
         .populate('assignedAgentId', 'name phone')

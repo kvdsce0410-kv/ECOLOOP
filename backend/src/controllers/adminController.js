@@ -5,13 +5,14 @@ const PickupRequest = require('../models/PickupRequest');
 const RecyclingIntake = require('../models/RecyclingIntake');
 const WasteCategory = require('../models/WasteCategory');
 const RewardTransaction = require('../models/RewardTransaction');
+const Notification = require('../models/Notification');
 const { PICKUP_STATUS } = require('../config/constants');
 const { AppError } = require('../middleware/errorHandler');
 const { sendSuccess } = require('../utils/apiResponse');
 const pickupService = require('../services/pickupService');
 const { getAdminAnalytics } = require('../services/analyticsService');
 
-async function getDashboard(_req, res, next) {
+async function getDashboard(req, res, next) {
   try {
     const [
       registeredCitizens,
@@ -21,12 +22,15 @@ async function getDashboard(_req, res, next) {
       completedPickups,
       totalsAgg,
       pointsAgg,
+      unreadNotifications,
     ] = await Promise.all([
       User.countDocuments({ role: 'citizen' }),
       User.countDocuments({ role: 'agent' }),
       PickupRequest.countDocuments(),
       PickupRequest.countDocuments({
-        status: { $in: [PICKUP_STATUS.REQUESTED, PICKUP_STATUS.ASSIGNED] },
+        status: {
+          $in: [PICKUP_STATUS.REQUESTED, PICKUP_STATUS.ACCEPTED, PICKUP_STATUS.ASSIGNED],
+        },
       }),
       PickupRequest.countDocuments({
         status: { $in: [PICKUP_STATUS.COLLECTED, PICKUP_STATUS.RECYCLED] },
@@ -49,6 +53,9 @@ async function getDashboard(_req, res, next) {
         { $match: { transactionType: 'earn' } },
         { $group: { _id: null, totalEcoPointsDistributed: { $sum: '$points' } } },
       ]),
+      req.user?._id
+        ? Notification.countDocuments({ userId: req.user._id, read: false })
+        : Promise.resolve(0),
     ]);
 
     return sendSuccess(res, {
@@ -63,6 +70,7 @@ async function getDashboard(_req, res, next) {
           totalRecycledWeight: Number((totalsAgg[0]?.totalRecycledWeight || 0).toFixed(2)),
           totalCo2Saved: Number((totalsAgg[0]?.totalCo2Saved || 0).toFixed(2)),
           totalEcoPointsDistributed: pointsAgg[0]?.totalEcoPointsDistributed || 0,
+          unreadNotifications,
         },
       },
     });

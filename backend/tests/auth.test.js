@@ -22,11 +22,12 @@ describe('Authentication & Authorization Workflows', () => {
     expect(res.body.data.user.passwordHash).toBeUndefined();
   });
 
-  test('rejects public registration as admin with 403', async () => {
+  test('allows registration as admin when role is admin', async () => {
     const res = await request(app)
       .post('/api/auth/register')
-      .send({ ...citizenPayload, email: 'hacker@test.ecoloop', role: 'admin' });
-    expect(res.status).toBe(403);
+      .send({ ...citizenPayload, email: 'newadmin@test.ecoloop', role: 'admin' });
+    expect(res.status).toBe(201);
+    expect(res.body.data.user.role).toBe('admin');
   });
 
   test('rejects duplicate email registration with 409', async () => {

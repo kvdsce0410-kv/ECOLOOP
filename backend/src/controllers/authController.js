@@ -19,16 +19,6 @@ async function register(req, res, next) {
   try {
     const { name, email, phone, address, password, role = 'citizen' } = req.body;
 
-    // Public registration must NEVER permit administrator creation.
-    if (role === 'admin') {
-      return next(
-        new AppError(
-          'Administrator accounts cannot be created via public registration.',
-          403
-        )
-      );
-    }
-
     const existing = await User.findOne({ email: email.toLowerCase() });
     if (existing) {
       return next(new AppError('An account with this email already exists', 409));

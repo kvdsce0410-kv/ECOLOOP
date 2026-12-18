@@ -11,6 +11,7 @@ build/
 
 # Uploads & runtime artifacts
 backend/uploads/
+backend/.data/
 *.log
 npm-debug.log*
 

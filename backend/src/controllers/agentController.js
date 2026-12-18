@@ -1,5 +1,6 @@
 const PickupRequest = require('../models/PickupRequest');
 const Collector = require('../models/Collector');
+const Notification = require('../models/Notification');
 const { PICKUP_STATUS } = require('../config/constants');
 const { sendSuccess } = require('../utils/apiResponse');
 
@@ -9,7 +10,14 @@ async function getDashboard(req, res, next) {
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
 
-    const [assignedCount, pendingCount, completedCount, dailyAgg, collector] = await Promise.all([
+    const [
+      assignedCount,
+      pendingCount,
+      completedCount,
+      dailyAgg,
+      collector,
+      unreadNotifications,
+    ] = await Promise.all([
       PickupRequest.countDocuments({ assignedAgentId: agentId }),
       PickupRequest.countDocuments({ assignedAgentId: agentId, status: PICKUP_STATUS.ASSIGNED }),
       PickupRequest.countDocuments({
@@ -32,6 +40,7 @@ async function getDashboard(req, res, next) {
         },
       ]),
       Collector.findOne({ userId: agentId }),
+      Notification.countDocuments({ userId: agentId, read: false }),
     ]);
 
     return sendSuccess(res, {
@@ -44,6 +53,7 @@ async function getDashboard(req, res, next) {
           dailyCollectionWeight: Number((dailyAgg[0]?.dailyWeight || 0).toFixed(2)),
           availability: collector?.availability || 'available',
           totalVerifiedWeight: Number((collector?.totalVerifiedWeight || 0).toFixed(2)),
+          unreadNotifications,
         },
       },
     });

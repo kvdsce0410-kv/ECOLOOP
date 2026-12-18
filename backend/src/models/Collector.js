@@ -44,4 +44,6 @@ const collectorSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-module.exports = mongoose.model('Collector', collectorSchema);
+const { createHybridModel } = require('../config/embeddedStore');
+
+module.exports = createHybridModel('Collector', mongoose.model('Collector', collectorSchema));

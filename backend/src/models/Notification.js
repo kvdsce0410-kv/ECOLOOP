@@ -37,4 +37,6 @@ const notificationSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-module.exports = mongoose.model('Notification', notificationSchema);
+const { createHybridModel } = require('../config/embeddedStore');
+
+module.exports = createHybridModel('Notification', mongoose.model('Notification', notificationSchema));

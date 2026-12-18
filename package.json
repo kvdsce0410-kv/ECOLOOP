@@ -11,6 +11,13 @@
     "build": "cd frontend && ./node_modules/.bin/vite build",
     "start": "node backend/src/server.js",
     "dev": "([ -f frontend/dist/index.html ] || (cd frontend && ./node_modules/.bin/vite build)) && node backend/src/server.js",
-    "lint": "node --check backend/src/server.js && node --check backend/src/app.js && node --check backend/src/config/database.js && node --check backend/src/config/env.js && node --check backend/src/middleware/errorHandler.js"
+    "lint": "node --check backend/src/server.js && node --check backend/src/app.js && node --check backend/src/config/database.js && node --check backend/src/config/embeddedStore.js && node --check backend/src/config/env.js && node --check backend/src/config/constants.js && node --check backend/src/middleware/errorHandler.js && node --check backend/src/services/seedDefaults.js && node --check backend/src/services/aiService.js && node --check backend/src/services/mobilenetClassifier.js && node --check backend/src/services/geminiVisionClassifier.js && node --check backend/src/controllers/aiController.js && node --check backend/src/controllers/publicController.js && node --check backend/src/routes/aiRoutes.js && node --check backend/src/models/WasteItem.js"
+  },
+  "dependencies": {
+    "@google/genai": "^3.11.1",
+    "@tensorflow-models/mobilenet": "^2.1.1",
+    "@tensorflow/tfjs": "^4.22.0",
+    "@vis.gl/react-google-maps": "^1.10.2",
+    "sharp": "^0.35.6"
   }
 }

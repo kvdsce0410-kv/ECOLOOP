@@ -206,5 +206,82 @@ describe('Pickup Lifecycle, Verification, Rewards & Vouchers', () => {
     expect(replayRedeem.status).toBe(201);
     expect(replayRedeem.body.data.couponCode).toBe(okRedeem.body.data.couponCode);
     expect(replayRedeem.body.data.balanceAfter).toBe(10);
+
+    // 11. Verify cross-role notifications were generated across Citizen, Admin, and Agent
+    const [citNotifs, adminNotifs, agentNotifs] = await Promise.all([
+      request(app).get('/api/notifications').set('Authorization', `Bearer ${actors.citizenToken}`),
+      request(app).get('/api/notifications').set('Authorization', `Bearer ${actors.adminToken}`),
+      request(app).get('/api/notifications').set('Authorization', `Bearer ${actors.agent1Token}`),
+    ]);
+    expect(citNotifs.body.data.notifications.length).toBeGreaterThanOrEqual(4);
+    expect(adminNotifs.body.data.notifications.some((n) => n.title.includes('New Pickup Request'))).toBe(true);
+    expect(agentNotifs.body.data.notifications.some((n) => n.title.includes('New Pickup Assigned'))).toBe(true);
+  });
+
+  test('supports Accept & Reject lifecycle and prevents duplicate active bookings', async () => {
+    const actors = await createActors();
+    const targetDate = new Date(Date.now() + 2 * 86400000).toISOString();
+
+    const firstBooking = await request(app)
+      .post('/api/pickups')
+      .set('Authorization', `Bearer ${actors.citizenToken}`)
+      .send({
+        wasteCategory: 'Paper',
+        estimatedWeight: 2,
+        pickupDate: targetDate,
+        timeSlot: '08:00-10:00',
+        address: '42 Green Avenue, Bengaluru',
+        lat: 12.9716,
+        lng: 77.5946,
+      });
+    expect(firstBooking.status).toBe(201);
+    const id1 = firstBooking.body.data.pickup._id;
+
+    // Duplicate booking for identical slot within active window returns 409
+    const duplicateBooking = await request(app)
+      .post('/api/pickups')
+      .set('Authorization', `Bearer ${actors.citizenToken}`)
+      .send({
+        wasteCategory: 'Paper',
+        estimatedWeight: 2,
+        pickupDate: targetDate,
+        timeSlot: '08:00-10:00',
+        address: '42 Green Avenue, Bengaluru',
+        lat: 12.9716,
+        lng: 77.5946,
+      });
+    expect(duplicateBooking.status).toBe(409);
+
+    // Admin accepts request -> Assigned -> Admin cannot skip straight to Recycled
+    const acceptRes = await request(app)
+      .patch(`/api/pickups/${id1}/status`)
+      .set('Authorization', `Bearer ${actors.adminToken}`)
+      .send({ status: 'Accepted', remarks: 'Confirmed for morning route' });
+    expect(acceptRes.status).toBe(200);
+    expect(acceptRes.body.data.pickup.status).toBe('Accepted');
+
+    // Second booking rejected by Admin
+    const secondBooking = await request(app)
+      .post('/api/pickups')
+      .set('Authorization', `Bearer ${actors.citizenToken}`)
+      .send({
+        wasteCategory: 'Metal',
+        estimatedWeight: 4,
+        pickupDate: targetDate,
+        timeSlot: '14:00-16:00',
+        address: '42 Green Avenue, Bengaluru',
+        lat: 12.9716,
+        lng: 77.5946,
+      });
+    expect(secondBooking.status).toBe(201);
+    const id2 = secondBooking.body.data.pickup._id;
+
+    const rejectRes = await request(app)
+      .patch(`/api/pickups/${id2}/status`)
+      .set('Authorization', `Bearer ${actors.adminToken}`)
+      .send({ status: 'Rejected', remarks: 'Hazardous industrial tank outside curbside policy' });
+    expect(rejectRes.status).toBe(200);
+    expect(rejectRes.body.data.pickup.status).toBe('Rejected');
+    expect(rejectRes.body.data.pickup.rejectionReason).toContain('Hazardous');
   });
 });
